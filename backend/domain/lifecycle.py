@@ -98,7 +98,7 @@ EVENT_TYPES = {
     "action_replayed", "action_refused", "action_failed", "controller_reverted_platform_action", "saga_step",
     "recovery_verified", "recovery_failed", "incident_resolved", "incident_escalated", "incident_resumed",
     "incident_reopened", "autonomy_changed", "agent_takeover", "injection_flagged", "guardrail_rejected",
-    "closure_refused", "status_changed", "review_requested", "recurrence_linked", "learning_recorded",
+    "closure_refused", "status_changed", "review_requested", "recurrence_linked", "learning_recorded", "alert_coalesced",
 }
 
 
@@ -147,6 +147,12 @@ class Incident:
         if t == "incident_detected":
             self.title, self.service, self.source = d.get("title", ""), d.get("service", ""), d.get("source", {})
             self.autonomy = d.get("autonomy")
+            if d.get("severity") and not self.severity:
+                self.severity = d["severity"]
+        elif t == "alert_coalesced":
+            self.alerts.append(d)
+            if isinstance(self.source, dict) and d.get("ts"):
+                self.source = {**self.source, "last_alert_at": d["ts"]}
         elif t == "indicator_computed":
             self.indicator = d
             self.budget_consumed = d.get("budget", {}).get("consumed_by_this_window", self.budget_consumed)
