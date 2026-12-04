@@ -192,3 +192,81 @@ export function ago(ts) {
   if (s < 86400) return `${Math.round(s / 3600)} h ago`;
   return `${Math.round(s / 86400)} d ago`;
 }
+
+const LANG_KEY = "banglashield_lang";
+const LANG_EVENT = "banglashield-lang";
+
+export function getLang() {
+  try {
+    const v = localStorage.getItem(LANG_KEY);
+    return v === "bn" ? "bn" : "en";
+  } catch { return "en"; }
+}
+
+export function setLang(next) {
+  const v = next === "bn" ? "bn" : "en";
+  try { localStorage.setItem(LANG_KEY, v); } catch { /* ignore */ }
+  window.dispatchEvent(new CustomEvent(LANG_EVENT, { detail: v }));
+  return v;
+}
+
+export function useLang() {
+  const [lang, setState] = useState(getLang);
+  useEffect(() => {
+    const on = (e) => setState(e.detail || getLang());
+    window.addEventListener(LANG_EVENT, on);
+    return () => window.removeEventListener(LANG_EVENT, on);
+  }, []);
+  return [lang, setLang];
+}
+
+export const T = {
+  en: {
+    brandSub: "Kolapata Pay · FinTech Ops AI",
+    navIncidents: "Incidents",
+    navPlatform: "Platform",
+    navSettings: "Settings",
+    readyOk: "All systems ready",
+    readyRo: "Read-only mode",
+    readyBad: "API not ready",
+    incidentsTitle: "Incidents",
+    incidentsSub: "Kolapata Pay (BDT) payment rails · bKash / Nagad / card checkout SLO in BST (UTC+6)",
+    newInvestigation: "New investigation",
+    filterNeedsYou: "Needs you",
+    filterOpen: "Open",
+    filterResolved: "Resolved",
+    filterAll: "All",
+    classifierTitle: "AI Log Classifier (Gemini + Guardrail)",
+    classifierSub: "Paste an Envoy/mesh log line or pick a preset; <untrusted> input is scanned before classification",
+    classifyBtn: "Classify log",
+    resetTitle: "Demo data reset",
+    resetSub: "Restore the clean baseline incident queue before a live judge run. Admin only.",
+    resetBtn: "Reset demo database",
+  },
+  bn: {
+    brandSub: "কলাপাতা পে · ফিনটেক অপস এআই",
+    navIncidents: "ঘটনাসমূহ (Incidents)",
+    navPlatform: "প্ল্যাটফর্ম (Platform)",
+    navSettings: "সেটিংস (Settings)",
+    readyOk: "সব সিস্টেম সচল",
+    readyRo: "শুধুমাত্র দেখার মোড (Read-only)",
+    readyBad: "এপিআই প্রস্তুত নয়",
+    incidentsTitle: "ঘটনাসমূহ (Incidents)",
+    incidentsSub: "কলাপাতা পে (BDT) পেমেন্ট নেটওয়ার্ক · বিকাশ / নগদ / কার্ড চেকআউট SLO · সময় BST (UTC+6)",
+    newInvestigation: "নতুন তদন্ত শুরু করুন",
+    filterNeedsYou: "সিদ্ধান্ত প্রয়োজন",
+    filterOpen: "চলমান",
+    filterResolved: "সমাধান হয়েছে",
+    filterAll: "সবগুলো",
+    classifierTitle: "এআই লগ ক্লাসিফায়ার (Gemini + গার্ডরেইল)",
+    classifierSub: "যেকোনো প্রক্সি লগ দিন বা প্রিসেট বেছে নিন; প্রম্পট ইনজেকশন আগে থেকেই স্ক্যান করা হয়",
+    classifyBtn: "লগ বিশ্লেষণ করুন",
+    resetTitle: "ডেমো ডেটা রিসেট",
+    resetSub: "জাজিং ডেমোর আগে ইনসিডেন্ট তালিকা পরিষ্কার অবস্থায় ফিরিয়ে আনুন (শুধু অ্যাডমিন)।",
+    resetBtn: "ডেমো ডেটা রিসেট করুন",
+  },
+};
+
+export function tr(lang, key) {
+  return (T[lang] || T.en)[key] || T.en[key] || key;
+}

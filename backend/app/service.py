@@ -1111,17 +1111,20 @@ class IncidentService:
     # ================================================================== interactive log classification (Section 7 #1)
     def classify_log(self, log_line: str, actor: str, role: str) -> dict:
         """Classify an arbitrary unstructured proxy log line into a mesh failure mode using
-        config/mechanisms.yaml and the code-enforced input guardrail (untouched by injected text)."""
+        Gemini (when GEMINI_API_KEY is configured and healthy) cross-checked against
+        config/mechanisms.yaml and code-enforced input/output guardrails."""
         self.require(role, "read", actor)
         text = str(log_line or "").strip()
         if not text:
             raise InvalidInput("field 'log' must be a non-empty log line")
+        from backend.adapters.reasoning.gemini import AIUnavailable
         from backend.domain.evidence import interpret_log_flag
-        from backend.domain.guardrails import scan_untrusted
+        from backend.domain.guardrails import scan_untrusted, strip_probability_claims, wrap_untrusted
+
         injections = scan_untrusted([("log_input", "LOG-LIVE", text)])
         sanitised = text
         for inj in injections:
-            frag = inj.get("excerpt") or ""
+            frag = inj.get("fragment") or inj.get("excerpt") or ""
             if frag:
                 sanitised = sanitised.replace(frag, " ")
         mcfg = self.cfg()["mechanisms"]
@@ -1144,15 +1147,61 @@ class IncidentService:
             mode, meaning = "invalid_config", "invalid mesh configuration value prevented upstream serving"
         else:
             mode, meaning = "unknown", "no known mesh response flag or failure signature found in this log line"
-        return {
+
+        rules_flag = flag or "unknown"
+        rules_rationale = (f"matched {flag} ({mode}) from config/mechanisms.yaml" if flag else "insufficient signal — declined to guess")
+        adapter = "rules_classifier"
+        rationale = rules_rationale
+        cross_check = "deterministic_rules"
+        prob_stripped = []
+        fallback_reason = None
+
+        rcfg = self.cfg().get("agent", {}).get("reasoning", {})
+        gem = GeminiReasoning(rcfg, breaker=_BREAKER.get(rcfg))
+        if gem.configured:
+            try:
+                out = gem.classify_log(wrap_untrusted("log_input", "LOG-LIVE", text), flags_map)
+                prob_stripped = strip_probability_claims(out)
+                allowed_flags = set(flags_map.keys()) | {"POD_CRASH", "DEPENDENCY_SATURATION", "INVALID_CONFIG", "unknown"}
+                g_flag = out.get("flag") if out.get("flag") in allowed_flags else "unknown"
+                if rules_flag != "unknown" and g_flag != rules_flag:
+                    cross_check = f"rules_override (gemini suggested {g_flag}; deterministic rule matched {rules_flag})"
+                    rationale = f"{rules_rationale}; cross-check overrode Gemini ({g_flag})"
+                    adapter = f"{gem.name}+rules_guardrail"
+                else:
+                    flag = g_flag if g_flag != "unknown" else flag
+                    if g_flag in flags_map:
+                        mode = flags_map[g_flag]["mode"]
+                        meaning = out.get("meaning") or flags_map[g_flag]["meaning"]
+                    elif g_flag == "unknown" and rules_flag == "unknown":
+                        mode = "unknown"
+                        meaning = out.get("meaning") or meaning
+                    else:
+                        mode = out.get("mode") or mode
+                        meaning = out.get("meaning") or meaning
+                    rationale = out.get("rationale") or rules_rationale
+                    adapter = gem.name
+                    cross_check = "agreed" if g_flag == rules_flag else "gemini_refined"
+            except (AIUnavailable, ValueError, KeyError, TypeError) as e:
+                fallback_reason = str(e)
+                cross_check = f"rules_fallback ({fallback_reason})"
+
+        if injections:
+            rationale += "; suspected prompt injection wrapped as data and ignored"
+        out_res = {
             "flag": flag or "unknown",
             "mode": mode,
             "meaning": meaning,
-            "adapter": "rules_classifier",
+            "adapter": adapter,
+            "gemini_configured": gem.configured,
+            "cross_check": cross_check,
             "injections_flagged": injections,
-            "rationale": (f"matched {flag} ({mode}) from config/mechanisms.yaml" if flag else "insufficient signal — declined to guess")
-                         + ("; suspected prompt injection wrapped as data and ignored" if injections else ""),
+            "probability_claims_stripped": prob_stripped,
+            "rationale": rationale,
         }
+        if fallback_reason:
+            out_res["gemini_fallback_reason"] = fallback_reason
+        return out_res
 
 
 class AgentTools:

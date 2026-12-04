@@ -4,7 +4,7 @@ import IncidentDetail from "./components/IncidentDetail.jsx";
 import IncidentList from "./components/IncidentList.jsx";
 import Platform from "./components/Platform.jsx";
 import Settings from "./components/Settings.jsx";
-import { Toasts, useToasts } from "./components/ui.jsx";
+import { Toasts, tr, useLang, useToasts } from "./components/ui.jsx";
 
 // Routes live in the hash so the app works behind any static server: #/incidents, #/incidents/INC-0001, #/platform, #/settings
 
@@ -15,14 +15,15 @@ function parse() {
 }
 
 const NAV = [
-  { id: "incidents", label: "Incidents", icon: "M4 6h16M4 12h16M4 18h10" },
-  { id: "platform", label: "Platform", icon: "M4 19V9m6 10V5m6 14v-7m4 7H2" },
-  { id: "settings", label: "Settings", icon: "M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zm7.4-3a7.4 7.4 0 0 0-.1-1.2l2-1.6-2-3.4-2.4 1a7 7 0 0 0-2-1.2L14.5 3h-5l-.4 2.6a7 7 0 0 0-2 1.2l-2.4-1-2 3.4 2 1.6a7.4 7.4 0 0 0 0 2.4l-2 1.6 2 3.4 2.4-1a7 7 0 0 0 2 1.2l.4 2.6h5l.4-2.6a7 7 0 0 0 2-1.2l2.4 1 2-3.4-2-1.6c.1-.4.1-.8.1-1.2z" },
+  { id: "incidents", key: "navIncidents", icon: "M4 6h16M4 12h16M4 18h10" },
+  { id: "platform", key: "navPlatform", icon: "M4 19V9m6 10V5m6 14v-7m4 7H2" },
+  { id: "settings", key: "navSettings", icon: "M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zm7.4-3a7.4 7.4 0 0 0-.1-1.2l2-1.6-2-3.4-2.4 1a7 7 0 0 0-2-1.2L14.5 3h-5l-.4 2.6a7 7 0 0 0-2 1.2l-2.4-1-2 3.4 2 1.6a7.4 7.4 0 0 0 0 2.4l-2 1.6 2 3.4 2.4-1a7 7 0 0 0 2 1.2l.4 2.6h5l.4-2.6a7 7 0 0 0 2-1.2l2.4 1 2-3.4-2-1.6c.1-.4.1-.8.1-1.2z" },
 ];
 
 export default function App() {
   const [route, setRoute] = useState(parse());
   const [who, setWho] = useState(getIdentity());
+  const [lang, changeLang] = useLang();
   const [health, setHealth] = useState(null);
   const [services, setServices] = useState([]);
   const [attention, setAttention] = useState(0);
@@ -62,13 +63,13 @@ export default function App() {
       <aside className="sidebar" aria-label="Main navigation">
         <div className="brand">
           <img src="/favicon.svg" alt="" width="34" height="34" />
-          <div><strong>CHA-BAGAN</strong><span>OPS AI</span></div>
+          <div><strong>CHA-BAGAN</strong><span>{tr(lang, "brandSub")}</span></div>
         </div>
         <nav>
           {NAV.map((n) => (
             <button key={n.id} className={`nav ${route.page === n.id ? "on" : ""}`} aria-current={route.page === n.id ? "page" : undefined} onClick={() => go(n.id)}>
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d={n.icon} /></svg>
-              <span>{n.label}</span>
+              <span>{tr(lang, n.key)}</span>
               {n.id === "incidents" && attention > 0 && <span className="nav-badge" aria-label={`${attention} need attention`}>{attention}</span>}
             </button>
           ))}
@@ -76,7 +77,11 @@ export default function App() {
         <div className="side-foot">
           <div className={`health ${health?.ready ? "ok" : "bad"}`}>
             <span className="dot" aria-hidden="true" />
-            {health?.ready ? (health.mode === "read_only" || health.dependencies?.telemetry?.mode === "read_only" ? "Read-only mode" : "All systems ready") : "API not ready"}
+            {health?.ready ? (health.mode === "read_only" || health.dependencies?.telemetry?.mode === "read_only" ? tr(lang, "readyRo") : tr(lang, "readyOk")) : tr(lang, "readyBad")}
+          </div>
+          <div className="segmented" role="group" aria-label="Language" style={{ margin: 0, alignSelf: "flex-start" }}>
+            <button type="button" className={lang === "en" ? "on" : ""} onClick={() => changeLang("en")}>EN</button>
+            <button type="button" className={lang === "bn" ? "on" : ""} onClick={() => changeLang("bn")}>বাংলা</button>
           </div>
           <button className="who" onClick={() => go("settings")} aria-label="Change identity">
             <span className="avatar" aria-hidden="true">{who.actor.slice(0, 1).toUpperCase()}</span>
@@ -95,7 +100,7 @@ export default function App() {
         {NAV.map((n) => (
           <button key={n.id} className={route.page === n.id ? "on" : ""} aria-current={route.page === n.id ? "page" : undefined} onClick={() => go(n.id)}>
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d={n.icon} /></svg>
-            <span>{n.label}</span>
+            <span>{tr(lang, n.key)}</span>
             {n.id === "incidents" && attention > 0 && <span className="nav-badge">{attention}</span>}
           </button>
         ))}

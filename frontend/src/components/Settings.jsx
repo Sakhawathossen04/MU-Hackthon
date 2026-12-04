@@ -1,9 +1,10 @@
 import { useEffect, useState } from "react";
 import { ROLES, api, getIdentity, setIdentity } from "../api.js";
-import { Card, Pill, fmtTime } from "./ui.jsx";
+import { Card, Pill, fmtTime, tr, useLang } from "./ui.jsx";
 
 export default function Settings({ toast, onIdentity }) {
   const [id, setId] = useState(getIdentity());
+  const [lang] = useLang();
   const [auto, setAuto] = useState(null);
   const [slo, setSlo] = useState(null);
   const [objective, setObjective] = useState("");
@@ -120,6 +121,17 @@ export default function Settings({ toast, onIdentity }) {
             );
           })}
           <p className="small">{down.length >= 2 ? "Both paths down: new investigations escalate in read-only mode; nothing is executed." : down.length ? "Failover active: the other path serves every query." : "Normal."}</p>
+        </Card>
+
+        <Card title={tr(lang, "resetTitle")} subtitle={tr(lang, "resetSub")}>
+          <p className="small muted">Clears incidents, outbox events, and audit logs so you can run a clean judge walkthrough from Scenario A/I/O.</p>
+          <div className="action-bar">
+            <button type="button" className="btn primary" disabled={busy || id.role !== "admin"}
+              onClick={() => run(() => api("/admin/reset", { method: "POST" }), { title: "Demo reset complete", body: "incident queue restored to clean baseline" })}>
+              {tr(lang, "resetBtn")}
+            </button>
+          </div>
+          {id.role !== "admin" && <p className="small muted" style={{ marginTop: 8 }}>Switch role to <code>admin</code> in Identity to enable reset.</p>}
         </Card>
       </div>
     </div>

@@ -15,6 +15,7 @@ Each stage records its reason and its evidence. A bounded AI agent proposes; cod
 | Architecture, C4, patterns | [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md), [`docs/adr/`](docs/adr/) |
 | Test evidence (environment, steps, expected vs observed) | [`docs/TEST_EVIDENCE.md`](docs/TEST_EVIDENCE.md) |
 | Sprint status, plan, handover, task board | [`docs/SPRINT_STATUS.md`](docs/SPRINT_STATUS.md), [`docs/IMPLEMENTATION_PLAN.md`](docs/IMPLEMENTATION_PLAN.md), [`docs/SPRINT_HANDOVER.md`](docs/SPRINT_HANDOVER.md), [`docs/TASK_BOARD.md`](docs/TASK_BOARD.md) |
+| Live Demo Script & Judge Q&A | [`docs/DEMO_SCRIPT.md`](docs/DEMO_SCRIPT.md) |
 | Screenshots | [`docs/screenshots/`](docs/screenshots/) |
 | Observation document format | [`docs/FIXTURE_FORMAT.md`](docs/FIXTURE_FORMAT.md) |
 | HTTP API | [`docs/API.md`](docs/API.md) |
@@ -161,15 +162,23 @@ Permissions are defined in `backend/app/service.py` (`ROLES`). Any other role is
 
 ## Demo script (3 minutes)
 
-1. **Replay A.** On **Incidents**, choose Replay and pick `corrected/scenario-A.compact.json`. The incident opens at SEV-1, AWAITING_APPROVAL.
-2. **Overview.** Burn rate and windows, exclusions ("removed N requests: rollout = canary"), and the blast-radius dependency graph with the CAUSE flag on `ledger-service`.
+Full presenter notes + 2-minute judge Q&A live in [`docs/DEMO_SCRIPT.md`](docs/DEMO_SCRIPT.md). Key interactive endpoints and UI controls:
+
+1. **Bilingual FinTech UI (`EN | বাংলা`) & Replay A.** Switch between English and Bangla in the sidebar footer (Kolapata Pay BDT payment rails, timestamps in `BST, UTC+6`). On **Incidents**, choose **New investigation** and pick `corrected/scenario-A.compact.json`. The incident opens at SEV-1, `AWAITING_APPROVAL`.
+2. **Overview.** Burn rate and windows, exclusions ("removed N requests: rollout = canary"), and the blast-radius dependency graph with the `CAUSE` flag on `ledger-service`.
 3. **Evidence.** The timeline, the distinguishing metric (`pending_overflow` vs `cx_overflow`), the ruled-out older revision, and every query that was run.
 4. **Agent.** The trajectory step by step: tool, arguments, result, guardrail decisions, tokens.
 5. **Plan.** The safety chain explains why the platform did not revert on its own (recent human change, blast radius, Git remediation at L1). Switch the role to approver and **Approve**.
 6. **Verify.** The worker opens the revert PR. The real diff is shown. Verification separates *cause removed* from *symptom resolved* over a hold period. **Close.**
-7. **History and review.** The event-sourced history and the generated post-incident review.
-8. **Platform.** Budget, worker and queue, the three 14B alerts plus DeadMansSwitch, and calibration.
-9. **Settings.** Kill switch, then the telemetry failover drill: primary down (served by secondary), then both down (read-only mode).
+7. **History and review.** The event-sourced history and the generated post-incident review (`BST, UTC+6`, Copy/Download PIR).
+8. **Platform & AI Log Classifier.** Budget, worker and queue, alert rules, calibration, cross-service alert coalescing (`POST /alerts/ingest`), and the interactive **AI Log Classifier** (`POST /ai/classify-log`) testing Gemini + deterministic cross-check and `<untrusted>` prompt-injection isolation.
+9. **Settings.** Kill switch, telemetry failover drill (`primary` / `secondary` down -> read-only mode), and 1-click **Demo data reset** (`POST /admin/reset`, admin only).
+
+## Known limitations
+
+- **Serverless SQLite on Vercel:** When deployed to serverless environments without `DATABASE_URL` configured, SQLite state is stored under `/tmp` per warm instance; configure PostgreSQL (`DATABASE_URL`) for durable shared persistence across instances.
+- **GitOps PR push & CI gate:** Local remediation creates real commits in a local GitOps repository under `var/`, without pushing to a remote GitHub/GitLab CI pipeline (`R11`/`R12` in [`docs/REQUIREMENT_MATRIX.md`](docs/REQUIREMENT_MATRIX.md)).
+- **Live Gemini key:** Without `GEMINI_API_KEY` in the server environment, `/ai/classify-log` and agent reasoning automatically use the deterministic rules adapter (`rules_classifier`) and contract-tested fallback path.
 
 ## Repository layout
 

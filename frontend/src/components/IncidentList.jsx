@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { api } from "../api.js";
-import { Empty, Segmented, SeverityBadge, Sheet, StatusBadge, ago, fmtBurn } from "./ui.jsx";
+import { Empty, Segmented, SeverityBadge, Sheet, StatusBadge, ago, fmtBurn, tr, useLang } from "./ui.jsx";
 
 const OPEN = new Set(["DETECTED", "ATTRIBUTING", "ATTRIBUTED", "PLANNING", "AWAITING_APPROVAL", "EXECUTING", "VERIFYING"]);
 const SEV_ORDER = { "SEV-1": 0, "SEV-2": 1, "SEV-3": 2, UNATTRIBUTED: 3 };
@@ -110,6 +110,7 @@ export default function IncidentList({ onOpen, toast, reloadKey }) {
   const [rows, setRows] = useState(null);
   const [view, setView] = useState("open");
   const [replay, setReplay] = useState(false);
+  const [lang] = useLang();
 
   useEffect(() => {
     let alive = true;
@@ -134,16 +135,16 @@ export default function IncidentList({ onOpen, toast, reloadKey }) {
     <div className="pad">
       <header className="page-h">
         <div>
-          <h1>Incidents</h1>
-          <p className="muted">Kolapata Pay service mesh · payments-api user-visible SLO</p>
+          <h1>{tr(lang, "incidentsTitle")}</h1>
+          <p className="muted">{tr(lang, "incidentsSub")}</p>
         </div>
-        <button className="btn primary" onClick={() => setReplay(true)}>New investigation</button>
+        <button className="btn primary" onClick={() => setReplay(true)}>{tr(lang, "newInvestigation")}</button>
       </header>
       <Segmented label="Incident filter" value={view} onChange={setView} options={[
-        { id: "attention", label: "Needs you", count: counts.attention },
-        { id: "open", label: "Open", count: counts.open },
-        { id: "resolved", label: "Resolved", count: counts.resolved },
-        { id: "all", label: "All", count: counts.all },
+        { id: "attention", label: tr(lang, "filterNeedsYou"), count: counts.attention },
+        { id: "open", label: tr(lang, "filterOpen"), count: counts.open },
+        { id: "resolved", label: tr(lang, "filterResolved"), count: counts.resolved },
+        { id: "all", label: tr(lang, "filterAll"), count: counts.all },
       ]} />
       {rows === null && <p className="muted">Loading…</p>}
       {rows && !list.length && (
