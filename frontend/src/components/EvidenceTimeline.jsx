@@ -78,7 +78,7 @@ export default function EvidenceTimeline({ incident }) {
           { id: "platform", label: "Platform", count: counts.platform || 0 },
         ]} />
       </div>
-      <p className="muted small">Telemetry times are the fixture's (UTC); platform rows are wall-clock times of this replay. Text from logs and commit
+      <p className="muted small">Telemetry times are the fixture's (BST, UTC+6); platform rows are wall-clock times of this replay. Text from logs and commit
         messages is untrusted data: it is displayed, never followed.</p>
       <ol className="timeline">
         {shown.map((r) => {
@@ -88,7 +88,7 @@ export default function EvidenceTimeline({ incident }) {
           const expanded = open === `${r.kind}:${r.id}`;
           return (
             <li key={`${r.kind}:${r.id}`} className={`tl-row k-${r.kind} ${isCause ? "cause" : ""}`}>
-              <div className="tl-time mono">{r.ts ? fmtTime(r.ts, r.live).replace(" UTC", "") : "—"}</div>
+              <div className="tl-time mono">{r.ts ? fmtTime(r.ts, r.live).replace(" BST", "") : "—"}</div>
               <div className="tl-rail" aria-hidden="true"><span className={`tl-dot tone-${k.tone}`} /></div>
               <div className="tl-body">
                 <div className="row wrap gap-s">

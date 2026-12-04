@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { api } from "../api.js";
-import { Card, Label, Pill, Stat, ago, fmtPct, fmtTime } from "./ui.jsx";
+import { Card, Label, Pill, Stat, ago, fmtBurn, fmtNum, fmtPct, fmtTime } from "./ui.jsx";
 
 // Operational view of the platform itself: SLO definition and budget, the worker and its
 // queue, readiness of each dependency, the alert rules with their state, and Git PRs.
@@ -12,6 +12,8 @@ export default function Platform({ toast }) {
   const [prs, setPrs] = useState([]);
   const [cal, setCal] = useState(null);
   const [own, setOwn] = useState(null);
+  const [svcRows, setSvcRows] = useState([]);
+  const [apiInfo, setApiInfo] = useState(null);
 
   useEffect(() => {
     let alive = true;
@@ -20,6 +22,7 @@ export default function Platform({ toast }) {
         const [a, s, p, c, dash] = await Promise.all([api("/alerts"), api("/slo"), api("/prs"), api("/calibration"), api("/dashboard")]);
         if (!alive) return;
         setD(a); setSlo(s); setPrs(p.pull_requests || []); setCal(c); setOwn(dash.api?.own_slo || null);
+        setSvcRows(dash.services || []); setApiInfo(dash.api || null);
       } catch (e) { toast({ tone: "red", title: e.code, body: e.message }); }
       try {
         const r = await fetch("/readyz");
@@ -141,6 +144,27 @@ export default function Platform({ toast }) {
         <ul className="plain-list">{prs.slice().reverse().map((pr) => (
           <li key={pr.id}><strong className="mono">{pr.id}</strong> {pr.title} <span className="small muted mono">{pr.branch}</span></li>
         ))}</ul>
+      </Card>
+
+      <Card title="Per-service SLO summary (14B)" subtitle={apiInfo ? `API ${apiInfo.instance} served ${fmtNum(apiInfo.requests_served)} requests` : undefined}>
+        {!svcRows.length && <p className="muted">No service observations recorded yet.</p>}
+        {svcRows.length > 0 && (
+          <div className="table-scroll">
+            <table className="data">
+              <thead><tr><th>Service</th><th className="num">Incidents</th><th>Latest</th><th className="num">Requests</th><th className="num">Error rate</th><th className="num">Burn</th></tr></thead>
+              <tbody>{svcRows.map((row) => (
+                <tr key={row.service}>
+                  <td className="mono">{row.service}</td>
+                  <td className="num mono">{row.incidents}</td>
+                  <td className="mono small">{row.latest?.incident || "—"}</td>
+                  <td className="num mono">{fmtNum(row.latest?.requests)}</td>
+                  <td className="num mono">{fmtPct(row.latest?.error_rate)}</td>
+                  <td className="num mono">{fmtBurn(row.latest?.burn)}</td>
+                </tr>
+              ))}</tbody>
+            </table>
+          </div>
+        )}
       </Card>
     </div>
   );

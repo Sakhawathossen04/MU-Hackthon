@@ -25,7 +25,7 @@ The API validates in a fixed order. The first failing step decides the response:
 2. **Identifiers** → `404 NOT_FOUND`. Identifiers are never substituted or guessed.
 3. **Idempotency** → `200` with the original result and `"replayed": true`.
 4. **Authorisation and approval:**
-   - `403 NOT_PERMITTED`
+   - `403 FORBIDDEN`
    - `409 APPROVAL_REQUIRED`
    - `409 RECENT_HUMAN_CHANGE`
    - `409 ACTION_REFUSED`

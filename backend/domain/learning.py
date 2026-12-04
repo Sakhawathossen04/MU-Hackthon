@@ -9,7 +9,7 @@ reuse recorded on the later decision.
 """
 from __future__ import annotations
 
-from .model import digest
+from .model import bst, digest, parse_ts
 
 
 def calibration(incidents: list) -> dict:
@@ -82,10 +82,15 @@ def post_incident_review(inc: dict) -> str:
     lines.append(f"- Mechanism: {a.get('mechanism')} - {a.get('mechanism_explain') or ''}")
     for r in (a.get("ruled_out_hypotheses") or [])[:4]:
         lines.append(f"- Ruled out: {r['hypothesis']} ({r['reason']}).")
-    lines += ["", "## Timeline (UTC, from history)"]
+    lines += ["", "## Timeline (BST, UTC+6, from history)"]
     for h in inc.get("history", []):
         st = f" [{h.get('from_status')} -> {h.get('to_status')}]" if h.get("to_status") else ""
-        lines.append(f"- {h.get('ts')} `{h.get('type')}` by {h.get('actor')} ({h.get('role')}){st} {h.get('note') or ''}".rstrip())
+        ts_val = h.get("ts")
+        try:
+            ts_bst = bst(parse_ts(ts_val)) or ts_val
+        except Exception:
+            ts_bst = ts_val
+        lines.append(f"- {ts_bst} `{h.get('type')}` by {h.get('actor')} ({h.get('role')}){st} {h.get('note') or ''}".rstrip())
     v = inc.get("verification") or {}
     lines += ["", "## Verification", f"- Result: {v.get('result', 'not verified')}; cause removed: {v.get('cause_removed')}; "
               f"symptom resolved: {v.get('symptom_resolved')}."]

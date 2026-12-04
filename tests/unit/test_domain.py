@@ -217,3 +217,17 @@ def test_r9_request_id_and_exemplar_joins_and_gaps():
     assert len(j["failed_request_id_joins"]) == 1 and j["failed_request_id_joins"][0]["x_request_id"] == "req-missing"
     assert len(j["exemplar_joins"]) == 1 and j["exemplar_joins"][0]["metric"] == "M1"
     assert len(j["failed_exemplar_joins"]) == 1 and j["failed_exemplar_joins"][0]["metric"] == "M2"
+
+
+def test_post_incident_review_displays_bst_timestamps():
+    from backend.domain.learning import post_incident_review
+
+    md = post_incident_review({
+        "id": "INC-0001",
+        "title": "Test",
+        "status": "RESOLVED",
+        "severity": "SEV-1",
+        "history": [{"seq": 1, "ts": "2026-12-03T02:01:00Z", "type": "incident_detected", "actor": "alice", "role": "responder"}],
+    })
+    assert "BST, UTC+6" in md
+    assert "+06:00" in md

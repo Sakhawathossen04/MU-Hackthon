@@ -22,6 +22,7 @@ from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, Res
 from fastapi.staticfiles import StaticFiles
 
 from backend.adapters.store.sql import StoreUnavailable
+from backend.adapters.telemetry.live import TelemetryUnavailable
 from backend.app.config import FIXTURES_DIR, ROOT
 from backend.app.container import Container
 from backend.domain.lifecycle import DomainError, Status
@@ -64,6 +65,11 @@ async def domain_error(_: Request, e: DomainError):
 async def store_down(_: Request, e: StoreUnavailable):
     return err(503, "STATE_STORE_UNAVAILABLE", "the platform's state store is unreachable",
                "read-only degraded mode: no remediation is executed until the store and audit trail are reachable (fail-closed)")
+
+
+@app.exception_handler(TelemetryUnavailable)
+async def telemetry_down_err(_: Request, e: TelemetryUnavailable):
+    return err(503, "READ_ONLY_MODE", "all telemetry paths are unavailable", str(e))
 
 
 @app.exception_handler(RequestValidationError)
@@ -233,7 +239,8 @@ def fixtures(x_actor: str = Header(None), x_role: str = Header(None)):
 @app.post("/incidents/replay", status_code=201)
 def replay(body: dict = Body(...), x_actor: str = Header(None), x_role: str = Header(None)):
     a, r = caller(x_actor, x_role)
-    res = svc().replay(body.get("fixture"), a, r, reasoning=body.get("reasoning"), wait=not body.get("async", False))
+    wait = True if _serverless_inline_worker() else (not body.get("async", False))
+    res = svc().replay(body.get("fixture"), a, r, reasoning=body.get("reasoning"), wait=wait)
     _drain_outbox_if_serverless()
     return svc().get(res["id"]) if _serverless_inline_worker() and isinstance(res, dict) and res.get("id") else res
 
@@ -244,8 +251,11 @@ def upload(body: dict = Body(...), x_actor: str = Header(None), x_role: str = He
     doc = body.get("document")
     if not isinstance(doc, dict):
         return err(422, "INVALID_INPUT", "field 'document' must be an observation document (JSON object)", "see docs/FIXTURE_FORMAT.md")
-    return svc().replay(None, a, r, reasoning=body.get("reasoning"), wait=not body.get("async", False), document=doc,
-                        label=str(body.get("label") or "upload")[:80])
+    wait = True if _serverless_inline_worker() else (not body.get("async", False))
+    res = svc().replay(None, a, r, reasoning=body.get("reasoning"), wait=wait, document=doc,
+                       label=str(body.get("label") or "upload")[:80])
+    _drain_outbox_if_serverless()
+    return svc().get(res["id"]) if _serverless_inline_worker() and isinstance(res, dict) and res.get("id") else res
 
 
 @app.get("/incidents")

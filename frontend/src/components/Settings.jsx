@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { ROLES, api, getIdentity, setIdentity } from "../api.js";
-import { Card, Pill } from "./ui.jsx";
+import { Card, Pill, fmtTime } from "./ui.jsx";
 
 export default function Settings({ toast, onIdentity }) {
   const [id, setId] = useState(getIdentity());
@@ -50,7 +50,7 @@ export default function Settings({ toast, onIdentity }) {
         </Card>
 
         <Card title="Agent autonomy" subtitle="Applies to every open incident; safety guards apply at every level"
-          action={auto?.kill_switch ? <Pill tone="red">Kill switch ON</Pill> : <Pill tone="green">{auto?.level}</Pill>}>
+          action={auto?.kill_switch ? <Pill tone="red">Kill switch ON</Pill> : <Pill tone="green">{auto?.level || "…"}</Pill>}>
           <div className="row wrap gap-s">
             {["L0", "L1", "L2", "L3"].map((l) => (
               <button key={l} className={`btn ${auto?.level === l ? "primary" : ""}`} disabled={busy}
@@ -70,7 +70,7 @@ export default function Settings({ toast, onIdentity }) {
               <span />
             </button>
           </div>
-          {(auto?.audit || []).length > 0 && <p className="small muted">Last change by {auto.audit[0].after?.changed_by} at {auto.audit[0].after?.changed_at?.slice(11, 19)} UTC</p>}
+          {(auto?.audit || []).length > 0 && <p className="small muted">Last change by {auto.audit[0].after?.changed_by} at {fmtTime(auto.audit[0].after?.changed_at, true)}</p>}
         </Card>
 
         <Card title="SLO objective" subtitle="Saving recomputes indicators, budgets and tiers for stored observations (no re-ingest). Admin only.">

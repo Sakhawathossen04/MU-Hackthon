@@ -6,8 +6,11 @@ const OPEN = new Set(["DETECTED", "ATTRIBUTING", "ATTRIBUTED", "PLANNING", "AWAI
 const SEV_ORDER = { "SEV-1": 0, "SEV-2": 1, "SEV-3": 2, UNATTRIBUTED: 3 };
 
 export function ReplaySheet({ open, onClose, onCreated, toast }) {
+  const [mode, setMode] = useState("fixtures");
   const [fixtures, setFixtures] = useState([]);
   const [pick, setPick] = useState("");
+  const [rawJson, setRawJson] = useState("");
+  const [label, setLabel] = useState("custom-upload");
   const [reasoning, setReasoning] = useState("rules");
   const [busy, setBusy] = useState(false);
   const [q, setQ] = useState("");
@@ -24,10 +27,28 @@ export function ReplaySheet({ open, onClose, onCreated, toast }) {
     return g;
   }, [fixtures, q]);
 
+  const onFile = async (e) => {
+    const f = e.target.files?.[0];
+    if (!f) return;
+    setLabel(f.name.replace(/\.json$/i, ""));
+    setRawJson(await f.text());
+  };
+
   const go = async () => {
     setBusy(true);
     try {
-      const r = await api("/incidents/replay", { method: "POST", body: { fixture: pick, reasoning, async: true } });
+      let r;
+      if (mode === "upload") {
+        let doc;
+        try { doc = JSON.parse(rawJson); } catch {
+          toast({ tone: "red", title: "Invalid JSON", body: "Observation document must be valid JSON" });
+          setBusy(false);
+          return;
+        }
+        r = await api("/incidents/upload", { method: "POST", body: { document: doc, label: label.trim() || "upload", reasoning, async: true } });
+      } else {
+        r = await api("/incidents/replay", { method: "POST", body: { fixture: pick, reasoning, async: true } });
+      }
       onCreated(r.id);
       onClose();
     } catch (e) {
@@ -35,26 +56,44 @@ export function ReplaySheet({ open, onClose, onCreated, toast }) {
     } finally { setBusy(false); }
   };
 
+  const ready = mode === "upload" ? !!rawJson.trim() : !!pick;
+
   return (
-    <Sheet open={open} onClose={onClose} title="Replay an observation"
+    <Sheet open={open} onClose={onClose} title="Replay or upload observation"
       footer={<>
         <button className="btn" onClick={onClose}>Cancel</button>
-        <button className="btn primary" disabled={!pick || busy} onClick={go}>{busy ? "Starting…" : "Start investigation"}</button>
+        <button className="btn primary" disabled={!ready || busy} onClick={go}>{busy ? "Starting…" : "Start investigation"}</button>
       </>}>
-      <label className="field"><span>Search</span><input value={q} onChange={(e) => setQ(e.target.value)} placeholder="scenario, title…" /></label>
-      <div className="fixture-list" role="radiogroup" aria-label="Observation documents">
-        {Object.entries(groups).map(([g, list]) => (
-          <div key={g}>
-            <div className="group-h">{g}</div>
-            {list.map((f) => (
-              <label key={f.fixture} className={`choice ${pick === f.fixture ? "on" : ""}`}>
-                <input type="radio" name="fixture" value={f.fixture} checked={pick === f.fixture} onChange={() => setPick(f.fixture)} />
-                <span><strong>{f.title || f.fixture}</strong><br /><span className="mono small muted">{f.fixture} · {f.size_kb} KB</span></span>
-              </label>
+      <Segmented label="Source mode" value={mode} onChange={setMode} options={[
+        { id: "fixtures", label: "Bundled fixtures" },
+        { id: "upload", label: "Upload JSON" },
+      ]} />
+      {mode === "fixtures" ? (
+        <>
+          <label className="field"><span>Search</span><input value={q} onChange={(e) => setQ(e.target.value)} placeholder="scenario, title…" /></label>
+          <div className="fixture-list" role="radiogroup" aria-label="Observation documents">
+            {Object.entries(groups).map(([g, list]) => (
+              <div key={g}>
+                <div className="group-h">{g}</div>
+                {list.map((f) => (
+                  <label key={f.fixture} className={`choice ${pick === f.fixture ? "on" : ""}`}>
+                    <input type="radio" name="fixture" value={f.fixture} checked={pick === f.fixture} onChange={() => setPick(f.fixture)} />
+                    <span><strong>{f.title || f.fixture}</strong><br /><span className="mono small muted">{f.fixture} · {f.size_kb} KB</span></span>
+                  </label>
+                ))}
+              </div>
             ))}
           </div>
-        ))}
-      </div>
+        </>
+      ) : (
+        <>
+          <label className="field"><span>Label</span><input value={label} onChange={(e) => setLabel(e.target.value)} /></label>
+          <label className="field"><span>Choose JSON file</span><input type="file" accept=".json,application/json" onChange={onFile} /></label>
+          <label className="field"><span>Observation document JSON</span>
+            <textarea rows={6} className="mono small" value={rawJson} onChange={(e) => setRawJson(e.target.value)} placeholder='{"scenario":"custom","window":{"start":...},...}' />
+          </label>
+        </>
+      )}
       <label className="field"><span>Reasoning adapter</span>
         <select value={reasoning} onChange={(e) => setReasoning(e.target.value)}>
           <option value="rules">Rules (deterministic, no model)</option>

@@ -116,6 +116,58 @@ no resolution index at all, instead of inflating the ratio.
 `tests/unit/test_domain.py`: a fabricated citation now measurably lowers the ratio; an incident with
 no index no longer counts toward it at all.
 
+## Update (2026-12-04, second pass): the team's own pushed fixes merged in, plus a live-site test
+
+Between the first pass above and this one, the GitHub repository moved forward on its own: the team
+lead pushed four commits (`476970a`, `7de0f60`, `c3d0527`, `9e1ab40`) directly to `main`, containing
+near-identical reimplementations of the four P0/P1 fixes above, plus two genuinely new pieces of
+work that close two of the gaps this document previously listed as open:
+
+- **R9 request-ID/exemplar joins** — `trace_joins()` in `backend/domain/evidence.py` now also joins
+  by `x-request-id` and by metric exemplar `trace_id`, each reporting its own failed-join gap list.
+  Tested in `test_r9_request_id_and_exemplar_joins_and_gaps`.
+- **Scenario O alert coalescing** — a real `POST /alerts/ingest` endpoint and
+  `IncidentService.ingest_alerts()` now fold several independently submitted alerts sharing an
+  upstream/correlation key within a time window into one incident (`alert_coalesced` event), instead
+  of each alert requiring a single bundled fixture. Tested in
+  `test_scenario_o_independent_alerts_coalesce_into_one_incident` (15 alerts → 1 incident).
+
+These were diffed against the pre-merge tree and genuinely verified, not taken on faith: `git merge
+live/main -X theirs`, then a full `pytest` + `ruff` run against the merged result (104 passed, 7
+skipped; clean). The "still open" list below has been updated to drop these two items and is now
+current as of the merge.
+
+**On the second review's "judge-hardening" branch** — this document previously said the branch and
+commit (`judge-hardening` / `2637fa5`) that second document cited did not exist anywhere this
+session could see. That remains true of that exact name/hash. But its content (R9 joins, scenario O,
+test counts) has now shown up for real on `main`, under different commit hashes, pushed by the team
+lead — so it was very likely reviewing genuine in-progress work that simply hadn't synced to this
+session's visible git state yet, not a fabricated reference.
+
+**Live deployment tested** at `https://cha-bagan-ops-ai.vercel.app/` (the environment's network
+policy was extended to allow this host for the test, with the user's approval). Findings:
+
+- The app genuinely loads and works: the React console is served, `/healthz`, `/readyz`, `/metrics`,
+  a full `/incidents/replay` → `/incidents/{id}/approvals` flow, and `/prs` (real local Git, not the
+  `_has_git` hash-diff fallback — `/prs` reports a real repo path under `/tmp`) all responded
+  correctly over HTTPS.
+- **New, live-only finding:** the deployment's state is split-brain across serverless instances.
+  Replaying the same fixture created `INC-0001`; a `GET` moments later on the same ID returned
+  `404 NOT_FOUND`; replaying again created a *second* incident, `INC-0002`; a subsequent `GET
+  /incidents` then showed *both* `INC-0001` and `INC-0002` together. This is consistent with each
+  Vercel serverless instance holding its own ephemeral `/tmp` SQLite file rather than one shared
+  store — a request can land on an instance that never saw an earlier write, or later see one that
+  did, non-deterministically. This is a deployment-topology gap, not an application bug: the backend
+  code's own event-sourced/idempotent design is correct and is exactly what the two-API-instance +
+  shared-PostgreSQL setup (R17, demonstrated via `docker-compose`) is built to avoid. The fix is to
+  point the Vercel deployment at a durable, shared database (e.g. hosted Postgres) instead of local
+  SQLite under `/tmp`, which is out of scope to do from this sandbox (no database credential, and
+  changing the live deployment's infrastructure is the team's call, not a code change in this repo).
+- `x-instance` reported `api-1` on every request in this test; no `api-2` was observed, so the
+  "two API instances behind a load balancer" claim (R17) is not something this live Vercel URL
+  demonstrates — that is shown by the project's own `docker-compose` setup instead, as already
+  documented.
+
 ## What both reviews flagged that is still genuinely open
 
 These are not disputed — both documents independently raised them, and checking the code confirms
@@ -128,46 +180,30 @@ sandbox does not have, that's stated plainly rather than papered over:
   The post-action verification samples are explicitly labelled `"Simulated post-action observations"`
   in the code and the API response — this was already honest, not a new finding — but it means R12's
   "independent recovery telemetry" claim is not yet backed by a real external system.
-- **R9 — live correlation provenance.** `LiveStackTelemetry` has passing contract tests against a
-  fake Prometheus/Loki/Tempo server and a working failover test, but request-ID/exemplar joins and
-  an end-to-end investigation run through the *live* path (as opposed to the fixture path) are not
-  demonstrated.
+- **R9 — the live correlation path end-to-end.** The joins described above are real and tested
+  against fixtures; an end-to-end investigation run through the *live* Prometheus/Loki/Tempo path
+  (as opposed to the fixture path) is still not demonstrated.
 - **Approver identity.** The server trusts the `X-Role` header the browser sends; there is no
   server-verified identity. This is fine for a local demo with labelled roles and unsafe for any
   shared deployment — the fix is a real auth integration, out of scope for this sandbox.
-- **Scenario O (alert storm).** One fixture file bundles everything and replays as one incident with
-  one attributed cause — that part is real and tested. What is *not* demonstrated, and is not
-  implemented: several independently submitted alert inputs being coalesced by the platform into one
-  incident. There is no cross-incident grouping/correlation logic in `IncidentService` today.
 - **Scenario J (delayed effect).** The shipped recording correctly rules out the recent, innocent
   commit and reports the tightened limit as a latent risk — but it does not contain a labelled
   recording where the old limit is shown actually binding at a measured 72-hour peak. That needs a
   new, separately generated fixture, not a code fix.
+- **The live Vercel deployment's storage is not durable/shared** — see above; a real fix needs a
+  shared database credential and a deployment change, not a code change in this checkout.
 - **Out of this sandbox entirely, as before:** real Gemini (no API key), the Docker image build (no
   DNS inside `docker build` here), and a CI-verified push to a real remote (GitHub push from this
   session needs the team's own GitHub account linked — see below).
 
-## On the second review document's "judge-hardening" branch
-
-The second review ("Final judge re-review") describes a local candidate at commit `2637fa5` on a
-branch `judge-hardening`, and lists several fixes beyond the four above (R9 request-ID/exemplar
-joins, a hosted inline-worker/Vercel entry point, Loki structured metadata, a skip-link fix). That
-branch and commit do not exist anywhere in this repository's history that this session can see —
-`git ls-remote` against the real GitHub repository shows only `main` at `c2f1a4c`, and no local
-clone here has ever held a commit `2637fa5`. The document's test counts (102 passed, 7 skipped) do
-match this tree's real, current result, which suggests it saw genuine work at some point — but
-its specific additional claims could not be independently verified against anything this session
-has access to, so they are **not** represented as done anywhere in this tree. Only the four fixes
-above, each with a real commit and a real test in this checkout, are claimed.
-
 ## Where this leaves the repository
 
-- All 102 tests + 7 intentional skips pass; `ruff check .` is clean; nothing above changed any
+- All 104 tests + 7 intentional skips pass; `ruff check .` is clean; nothing above changed any
   scenario's organizer-expected attribution value.
-- The fixes are committed locally in this session's checkout, on top of `c2f1a4c`
-  (`therash08/CHA-BAGAN-OPS-AI`, branch `main`). They are **not yet pushed**: this session's GitHub
-  access is read-only until the team links its GitHub account to Claude (the earlier session already
-  walked through this — same blocker, unchanged). The team can either link the account and ask this
-  session to push, or pull/cherry-pick these commits from the session's working tree themselves.
-- `docs/REQUIREMENT_MATRIX.md` has been updated to reflect all of the above, including correcting
-  two rows (`SLOBurnPage`, scenario O) that were overclaiming before these reviews.
+- The fixes are committed locally in this session's checkout, merged with the team's own pushed
+  commits (`therash08/CHA-BAGAN-OPS-AI`, branch `main`, merge commit `8081f65`). The merge commit and
+  everything after it are **not yet pushed**: this session's GitHub access is read-only until the
+  team links its GitHub account to Claude (the earlier session already walked through this — same
+  blocker, unchanged). The team can either link the account and ask this session to push, or
+  pull/cherry-pick these commits from the session's working tree themselves.
+- `docs/REQUIREMENT_MATRIX.md` has been updated to reflect all of the above.

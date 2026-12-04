@@ -950,7 +950,7 @@ class IncidentService:
             bundle = self._bundle(inc)
             win = (inc.source or {}).get("window") or {}
             svc = inc.service
-            slo = compute_slo(bundle, cfg["slo"], self.telemetry_factory(bundle), consumed_before=0.0)
+            slo = compute_slo(bundle, cfg["slo"], None, consumed_before=0.0)
             budget = slo.get("budget")
             if budget is not None and win.get("start") and win.get("end"):
                 window_days = int(cfg["slo"]["services"].get(svc, {}).get("window_days", 30))

@@ -111,7 +111,19 @@ function Attribution({ incident, refresh, toast }) {
       {(a.ranking || []).length > 1 && (
         <details className="disclosure">
           <summary>Candidate ranking ({a.ranking.length})</summary>
-          <ol className="plain-list">{a.ranking.map((r) => <li key={r.change_id + r.rank}><span className="mono">{r.change_id}</span> score {r.score} · {r.status} — {(r.fields || []).join("; ")}<div className="small muted">{(r.reasons || []).join("; ")}</div></li>)}</ol>
+          <ol className="plain-list">{a.ranking.map((r, idx) => {
+            const cid = r.change_id || r.change_event || `item-${idx}`;
+            const detail = (r.fields || []).join("; ") || r.what || "";
+            const whyTxt = (r.reasons || []).join("; ") || r.reason || "";
+            return (
+              <li key={`${cid}-${idx}`}>
+                <span className="mono">{cid}</span>
+                {r.score != null ? ` score ${r.score}` : ""} · {r.status || "candidate"}
+                {detail ? ` — ${detail}` : ""}
+                {whyTxt && <div className="small muted">{whyTxt}</div>}
+              </li>
+            );
+          })}</ol>
         </details>
       )}
       {(a.latent_risks || []).length > 0 && (
@@ -236,6 +248,21 @@ function Overview({ incident, services, refresh, toast }) {
             ))}</ul>
           </Card>
         )}
+        {ind.mode === "counters" && (
+          <Card title="72h counter diagnostics (R8)" subtitle="Occurrences vs timeslices, counter resets, low-traffic guard, and scrape gaps">
+            {ind.budgeting?.last_72h && (
+              <div className="stats">
+                <Stat label="Occurrences SLI" value={fmtPct(ind.budgeting.last_72h.occurrences?.sli, 3)} hint={`budget ${fmtNum(ind.budgeting.last_72h.occurrences?.budget_consumed)}×`} />
+                <Stat label="Timeslices SLI" value={fmtPct(ind.budgeting.last_72h.timeslices?.sli, 3)} hint={`${ind.budgeting.last_72h.timeslices?.bad_minutes || 0} bad min`} />
+                <Stat label="Resets handled" value={fmtNum(ind.reset_count || 0)} />
+                <Stat label="Scrape gaps" value={fmtNum((ind.gaps || []).length)} hint={`${(ind.no_data_alerts || []).length} no-data alert(s)`} />
+              </div>
+            )}
+            {(ind.low_traffic || []).filter((r) => r.guarded).map((r) => (
+              <p key={r.route} className="small muted">Low-traffic guard: {r.statement}</p>
+            ))}
+          </Card>
+        )}
       </div>
       <div className="stack">
         <Attribution incident={incident} refresh={refresh} toast={toast} />
@@ -251,7 +278,7 @@ function History({ incident }) {
       {(incident.history || []).slice().reverse().map((h) => (
         <li key={h.seq}>
           <span className="mono small muted">#{h.seq}</span>
-          <span className="mono small">{fmtTime(h.ts).replace(" UTC", "")}</span>
+          <span className="mono small">{fmtTime(h.ts).replace(" BST", "")}</span>
           <strong className="h-type">{h.type.replaceAll("_", " ")}</strong>
           {h.to_status && <span className="small">→ <StatusBadge value={h.to_status} /></span>}
           <span className="small muted">{h.actor} ({h.role})</span>
@@ -262,10 +289,37 @@ function History({ incident }) {
   );
 }
 
-function Review({ id }) {
+function Review({ id, toast }) {
   const [text, setText] = useState("");
   useEffect(() => { api(`/incidents/${id}/review`, { text: true }).then(setText).catch((e) => setText(`Could not load: ${e.message}`)); }, [id]);
-  return <pre className="review">{text || "Loading…"}</pre>;
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(text);
+      toast?.({ tone: "green", title: "Copied", body: "post-incident review copied as Markdown" });
+    } catch {
+      toast?.({ tone: "orange", title: "Clipboard blocked", body: "use Download .md instead" });
+    }
+  };
+  const download = () => {
+    const blob = new Blob([text], { type: "text/markdown;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `${id}-review.md`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+  return (
+    <div className="stack">
+      {text && (
+        <div className="action-bar" style={{ marginTop: 0 }}>
+          <button className="btn sm" onClick={copy}>Copy Markdown</button>
+          <button className="btn sm" onClick={download}>Download .md</button>
+        </div>
+      )}
+      <pre className="review">{text || "Loading…"}</pre>
+    </div>
+  );
 }
 
 export default function IncidentDetail({ id, services, onBack, toast }) {
@@ -360,7 +414,7 @@ export default function IncidentDetail({ id, services, onBack, toast }) {
         {tab === "plan" && <ActionsPanel incident={inc} refresh={load} toast={toast} />}
         {tab === "verify" && <VerificationPanel incident={inc} refresh={load} toast={toast} />}
         {tab === "history" && <Card title="Event history" subtitle="Append-only; every state change with who and why"><History incident={inc} /></Card>}
-        {tab === "review" && <Card title="Post-incident review" subtitle="Generated from the history"><Review id={inc.id} /></Card>}
+        {tab === "review" && <Card title="Post-incident review" subtitle="Generated from the history"><Review id={inc.id} toast={toast} /></Card>}
       </div>
       <Sheet open={admin} onClose={() => setAdmin(false)} title={`Controls for ${inc.id}`}>
         <h4>Autonomy for this incident</h4>

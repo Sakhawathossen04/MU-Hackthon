@@ -97,12 +97,16 @@ def _window_slo(bundle: TelemetryBundle, cfg: dict, telemetry, consumed_before: 
     queries = []
     mp_cfg = cfg.get("metric_path")
     if telemetry is not None and mp_cfg:
-        metric_samples = []
-        for sel in (mp_cfg["total"], mp_cfg["errors"]):
-            q = f"increase({sel}[{seconds // 60}m])"
-            res = telemetry.query(q, bundle.window_end)
-            metric_samples += res
-            queries.append({"query": q, "series": [m.id for m in res]})
+        try:
+            queried = []
+            for sel in (mp_cfg["total"], mp_cfg["errors"]):
+                q = f"increase({sel}[{seconds // 60}m])"
+                res = telemetry.query(q, bundle.window_end)
+                queried += res
+                queries.append({"query": q, "series": [m.id for m in res]})
+            metric_samples = queried
+        except Exception as e:
+            queries.append({"query": "metric_path_fallback", "series": [], "error": str(e)})
     mp = metric_path_indicator(metric_samples, mp_cfg, objective, rules)
     agree = None
     if mp:
@@ -216,6 +220,19 @@ def _counter_slo(bundle: TelemetryBundle, cfg: dict) -> dict:
     budgeting = {m: slo72.occurrences_vs_timeslices(sli, objective, end, 60 * 24) for m in ("occurrences",)}
     budget_consumed = budgeting["occurrences"]
     consumed_72h = slo72.occurrences_vs_timeslices(sli, objective, end, min(end, 72 * 60))
+    window_days = int(svc.get("window_days", 30))
+    obs_seconds = int((bundle.window_end - bundle.window_start).total_seconds())
+    obs_days = obs_seconds / 86400.0 if obs_seconds > 0 else 3.0
+    occ_72 = (consumed_72h.get("occurrences") or {})
+    burn_72 = occ_72.get("budget_consumed") or 0.0
+    consumed_ratio = min(1.0, max(0.0, burn_72 * (obs_days / max(1, window_days))))
+    budget_obj = {
+        "window_days": window_days,
+        "observed_days": round(obs_days, 3),
+        "consumed_by_this_window": consumed_ratio,
+        "consumed_before": 0.0,
+        "remaining": max(0.0, 1.0 - consumed_ratio),
+    }
     burn_series = []
     for i in range(max(0, end - 180), end, 5):
         r = sli.rate_at(i)
@@ -244,6 +261,7 @@ def _counter_slo(bundle: TelemetryBundle, cfg: dict) -> dict:
         "gaps": gaps[:20], "no_data_alerts": no_data[:10], "merchants": merchants, "low_traffic": low,
         "budgeting": {"last_24h": budget_consumed, "last_72h": consumed_72h,
                       "method": svc.get("budgeting_method", "occurrences")},
+        "budget": budget_obj,
         "burn_series": burn_series, "series": series_ids[:50], "statement": statement,
         "exports": {"openslo": slo72.export_openslo(service, objective, int(svc.get("window_days", 30)), cfg["counters_sli"]["good"],
                                                     cfg["counters_sli"]["bad"], svc.get("budgeting_method", "occurrences")),

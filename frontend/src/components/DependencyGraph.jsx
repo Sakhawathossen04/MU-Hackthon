@@ -4,8 +4,8 @@ import { useMemo, useState } from "react";
 // observation document declares (gateway -> api -> fan-out) plus off-path services; colour
 // comes from the incident's blast radius, never from the scenario name.
 
-const W = 760;
-const NODE_W = 150;
+const W = 820;
+const NODE_W = 168;
 const NODE_H = 54;
 
 function layout(services, edgePath) {
@@ -109,7 +109,7 @@ export default function DependencyGraph({ services = [], edgePath, blast = {}, a
               onClick={() => choose(n.id)} onKeyDown={(e) => (e.key === "Enter" || e.key === " ") && (e.preventDefault(), choose(n.id))}>
               <rect width={NODE_W} height={NODE_H} rx={14} />
               <circle cx={16} cy={NODE_H / 2} r={5} className="node-dot" />
-              <text x={28} y={23} className="node-t">{n.id.length > 17 ? `${n.id.slice(0, 16)}…` : n.id}</text>
+              <text x={28} y={23} className="node-t">{n.id.length > 22 ? `${n.id.slice(0, 21)}…` : n.id}</text>
               <text x={28} y={40} className="node-s">{owners[n.id] || ""}</text>
               {st === "target" && (
                 <g transform={`translate(${NODE_W - 58},-10)`}>

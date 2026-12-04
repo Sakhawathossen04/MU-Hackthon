@@ -111,15 +111,19 @@ Last verified run: **2026-12-04**.
 
 ## Independent judge review (2026-12-04)
 
-Two independent review documents were received after the repository was pushed to GitHub (baseline
-`c2f1a4c`). Each finding below was checked against the actual code in this tree before being marked
-fixed; nothing here is accepted on the reviews' word alone, and the second document's claim of a
-`judge-hardening` branch / commit `2637fa5` could not be verified — no such branch or commit exists
-in this repository's history anywhere this session can see, so none of that document's additional
-claims (R9 request-ID/exemplar joins, a hosted inline-worker path, Loki structured metadata, the
-skip-link fix) are reflected below unless independently confirmed in this tree.
+Two independent review documents were received after the repository was first pushed to GitHub
+(baseline `c2f1a4c`). Every finding was checked against the actual code before being marked fixed;
+nothing here is accepted on a review's word alone. The work happened in two rounds: this session's
+own fixes (commits `9f11c02`..`13fe9f1`), and a further round pushed straight to GitHub (`476970a`,
+`7de0f60`, `c3d0527`, `9e1ab40`) that this session merged in afterward, verified by re-running the
+full suite and `ruff` against the merged tree (104 passed, 7 skipped; clean). The second review
+document's claim of a `judge-hardening` branch / commit `2637fa5` still does not match any branch or
+commit this session can see in the repository's real history — but its content turned out to
+describe genuine, verifiable work (the R9 joins and scenario O coalescing below are real and tested
+in this tree), so it was very likely reviewing this same work under a different commit hash (e.g.
+after a rebase or squash) rather than being fabricated.
 
-**Fixed, with a regression test, in commits after `c2f1a4c`:**
+**Fixed, with a regression test:**
 
 | # | Finding | Fix |
 |---|---|---|
@@ -127,21 +131,20 @@ skip-link fix) are reflected below unless independently confirmed in this tree.
 | 2 | The domain's two-window burn ladder was correct, but `/alerts` and the bundled Prometheus rule paged on the raw single (5-minute) window burn alone: scenario A showed no ladder tier firing (142x short / 11.83x long under `assume_clean`) yet the dashboard paged anyway | `platform_state()` reports `any_tier_firing` from each open incident's own stored ladder; `SLOBurnPage` fires on that. The raw single-window value is kept and shown separately as a projected-risk signal |
 | 3 | The worker dispatched a queued action on a stale approval with no fresh safety/kill-switch check immediately before execution, and marked the idempotency key "done" in a transaction separate from the audit events and the verify dispatch — a crash between the two could strand the audit trail while the side effect had already happened | `run_action()` re-runs the safety chain right before dispatch (a kill switch flipped on after approval now stops the queued action); marking the key done, recording `action_executed`/`saga_step` and enqueuing verification are one transaction |
 | 4 | Evidence-path validity compared cited IDs to a fallback that defaulted to the cited list itself when no resolution index was recorded — and the index was never populated anywhere, so the metric read 100% unconditionally for every incident | `analyse()` now records the real evidence this investigation collected (`EvidenceSet.ids()`); calibration checks citations against that set and skips incidents with no index, instead of inflating the ratio |
+| 5 | R9's log↔span join was by `trace_id` only; a dropped trace with a surviving `x-request-id` or a metric exemplar had no fallback path to evidence, and a failed join wasn't reported as a gap for those cases | `trace_joins()` also joins by `x-request-id` and by metric exemplar `trace_id`, each with its own `failed_*_joins` gap list | `test_r9_request_id_and_exemplar_joins_and_gaps` |
+| 6 | Scenario O (alert storm) only ever replayed one pre-bundled fixture as one incident — the platform itself had no way to coalesce several independently submitted alerts into one incident | `POST /alerts/ingest` + `IncidentService.ingest_alerts()`: alerts sharing an upstream/correlation key within a configurable time window fold into the same open incident (`alert_coalesced` event), instead of opening a new incident per alert | `test_scenario_o_independent_alerts_coalesce_into_one_incident` (15 alerts → 1 incident, 15 `alert_coalesced` events) |
 
-**Confirmed and still open** (both review documents agree these are real gaps; fixing them needs
-infrastructure this build sandbox does not have — a real Git remote with CI, a real GitOps
-controller, a real Prometheus/Loki/Tempo/Collector deployment, or a real identity provider):
+**Confirmed and still open** (fixing these needs infrastructure this build sandbox does not have — a
+real Git remote with CI, a real GitOps controller, a live Prometheus/Loki/Tempo/Collector deployment,
+or a real identity provider):
 
 - R11/R12: the Git saga opens a real local branch and commit, but CI, human merge, and a
   controller-confirmed sync of the exact resulting revision before telemetry verification are not
   demonstrated; the simulator applies the reverted value independently of any real merge.
-- R9: live Prometheus/Loki/Tempo adapters pass their own contract tests against a fake server, but
-  request-ID/exemplar joins and an end-to-end investigation through the live path (not the fixture
-  path) are not shown.
+- R9: request-ID/exemplar joins now exist and are tested, but an end-to-end investigation run
+  through the *live* Prometheus/Loki/Tempo path (as opposed to the fixture path) is still not shown.
 - Approver identity is demo-only: the server trusts the role header the browser sends. A shared
   deployment needs server-verified identities before this is safe beyond a local demo.
-- Scenario O: see the scenario table above — one bundled fixture, not demonstrated grouping of
-  independently submitted alerts.
 - Scenario J: the shipped recording shows a latent risk, not an incident attributed to a currently
   binding old limit at a measured peak; that needs a separate, peak-labelled recording this build
   does not have.

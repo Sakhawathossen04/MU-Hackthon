@@ -241,7 +241,7 @@ export function VerificationPanel({ incident, refresh, toast }) {
                   <thead><tr><th>Sample</th><th className="num">Error rate</th><th>Live value</th><th>Note</th></tr></thead>
                   <tbody>{v.samples.map((s, i) => (
                     <tr key={i} className={s.reverted_by ? "bad" : ""}>
-                      <td className="mono small">{fmtTime(s.ts).replace(" UTC", "")}</td>
+                      <td className="mono small">{fmtTime(s.ts).replace(" BST", "")}</td>
                       <td className="num mono">{fmtPct(s.error_rate, 3)}</td>
                       <td className="mono small">{s.live_value ?? "—"}</td>
                       <td className="small">{s.reverted_by ? `reverted by ${s.reverted_by}` : s.note}</td>

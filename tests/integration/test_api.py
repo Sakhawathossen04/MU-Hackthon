@@ -152,6 +152,23 @@ def test_classify_log_endpoint_handles_flags_and_prompt_injection(client):
     assert body["injections_flagged"]
 
 
+def test_put_slo_succeeds_when_telemetry_paths_are_down(client):
+    """PUT /slo must recompute from stored observations without failing when all telemetry paths are down."""
+    inc = replay(client)
+    assert client.put("/admin/telemetry", json={"down": ["primary", "secondary"]}, headers=ADM).status_code == 200
+    r = client.put("/slo", json={"objective": 0.99}, headers=ADM)
+    assert r.status_code == 200
+    assert client.get(f"/incidents/{inc['id']}", headers=R).json()["indicator"]["objective"] == 0.99
+    assert client.put("/admin/telemetry", json={"down": []}, headers=ADM).status_code == 200
+
+
+def test_counter_scenario_records_nonzero_budget_consumed(client):
+    """Part II 72h counter scenarios must populate budget.consumed_by_this_window and budget_consumed."""
+    inc = replay(client, "advanced/scenario-I.json")
+    assert inc["indicator"]["budget"]["consumed_by_this_window"] > 0
+    assert inc["budget_consumed"] > 0
+
+
 def test_slo_update_admin_only_and_recomputes(client):
     inc = replay(client)
     assert client.put("/slo", json={"objective": 0.99}, headers=R).status_code == 403

@@ -208,7 +208,7 @@ textarea { resize: vertical; }
 .choices { border: 0; padding: 0; margin: 0; display: flex; flex-direction: column; gap: 4px; }
 .role-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
 .group-h { font-size: 12px; text-transform: uppercase; letter-spacing: 0.05em; color: var(--text-2); font-weight: 600; margin: 12px 4px 4px; }
-.fixture-list { max-height: 46vh; overflow: auto; margin: 0 -4px; padding: 0 4px; }
+.fixture-list { max-height: 36vh; overflow: auto; margin: 0 -4px; padding: 0 4px; }
 
 .switch { position: relative; width: 51px; height: 31px; border-radius: 16px; border: 0; background: var(--fill-2); cursor: pointer; flex: none; transition: background 0.2s; }
 .switch span { position: absolute; top: 2px; left: 2px; width: 27px; height: 27px; border-radius: 50%; background: #fff; box-shadow: 0 2px 4px rgba(0, 0, 0, 0.2); transition: transform 0.2s; }
@@ -225,8 +225,8 @@ textarea { resize: vertical; }
 .sheet-h { display: flex; justify-content: space-between; align-items: center; padding: 16px 18px 8px; }
 .sheet-b { padding: 4px 18px 12px; overflow: auto; }
 .sheet-f { display: flex; justify-content: flex-end; gap: 8px; padding: 12px 18px 16px; border-top: 1px solid var(--sep); }
-.toasts { position: fixed; right: 16px; bottom: 16px; display: flex; flex-direction: column; gap: 8px; z-index: 60; width: min(420px, calc(100vw - 32px)); }
-.toast { display: flex; justify-content: space-between; gap: 10px; padding: 12px 14px; border-radius: 14px; background: var(--bg-2); color: var(--text); box-shadow: 0 10px 30px rgba(0, 0, 0, 0.18); border-left: 4px solid currentColor; }
+.toasts { position: fixed; right: 16px; top: 16px; bottom: auto; display: flex; flex-direction: column; gap: 8px; z-index: 60; width: min(420px, calc(100vw - 32px)); pointer-events: none; }
+.toast { display: flex; justify-content: space-between; gap: 10px; padding: 12px 14px; border-radius: 14px; background: var(--bg-2); color: var(--text); box-shadow: 0 10px 30px rgba(0, 0, 0, 0.18); border-left: 4px solid currentColor; pointer-events: auto; }
 .toast.tone-red { border-left-color: var(--red); }
 .toast.tone-green { border-left-color: var(--green); }
 .toast.tone-orange { border-left-color: var(--orange); }
@@ -296,7 +296,7 @@ table.diff .new, .new { color: var(--green); font-weight: 600; }
 .chev { color: var(--text-3); font-size: 26px; font-weight: 300; }
 
 /* ---------------------------------------------------------------- incident detail */
-.detail-top { position: sticky; top: 0; z-index: 10; background: color-mix(in srgb, var(--bg) 86%, transparent); backdrop-filter: saturate(180%) blur(20px); -webkit-backdrop-filter: saturate(180%) blur(20px); padding: 14px clamp(16px, 3vw, 40px) 0; border-bottom: 1px solid var(--sep); display: grid; grid-template-columns: 1fr auto; column-gap: 16px; }
+.detail-top { position: relative; background: color-mix(in srgb, var(--bg) 86%, transparent); backdrop-filter: saturate(180%) blur(20px); -webkit-backdrop-filter: saturate(180%) blur(20px); padding: 14px clamp(16px, 3vw, 40px) 0; border-bottom: 1px solid var(--sep); display: grid; grid-template-columns: 1fr auto; column-gap: 16px; }
 .detail-top > .back, .detail-top > .lifecycle, .detail-top > .segmented { grid-column: 1 / -1; }
 .detail-top .back { justify-self: start; }
 .detail-h h1 { font-size: 26px; margin: 6px 0 2px; }
@@ -374,6 +374,7 @@ table.diff .new, .new { color: var(--green); font-weight: 600; }
 .budget dd { margin: 0; font-weight: 700; font-variant-numeric: tabular-nums; }
 .steps { list-style: none; margin: 0; padding: 0; }
 .step { display: grid; grid-template-columns: 34px 1fr; gap: 12px; padding: 12px 0; border-bottom: 1px solid var(--sep); }
+.step > div { min-width: 0; }
 .step:last-child { border-bottom: 0; }
 .step-n { width: 30px; height: 30px; border-radius: 50%; background: var(--fill); display: grid; place-items: center; font-weight: 700; font-size: 13px; }
 .step.bad .step-n { background: var(--red-bg); color: var(--red); }
@@ -436,7 +437,7 @@ table.diff .new, .new { color: var(--green); font-weight: 600; }
   .sheet-backdrop { align-items: flex-end; padding: 0; }
   .sheet { border-radius: 20px 20px 0 0; max-height: 92vh; width: 100%; }
   .grabber { display: block; width: 36px; height: 5px; border-radius: 3px; background: var(--fill-2); margin: 8px auto 0; }
-  .toasts { bottom: 90px; right: 16px; }
+  .toasts { top: 12px; bottom: auto; right: 16px; }
   .tl-row { grid-template-columns: 56px 18px 1fr; }
   .gl { grid-template-columns: 22px 1fr; }
   .gl-r { grid-column: 2; }

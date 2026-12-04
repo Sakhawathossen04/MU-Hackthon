@@ -179,9 +179,9 @@ export function fmtTime(ts, withDate = false) {
   if (!ts) return "—";
   const d = new Date(ts);
   if (Number.isNaN(d.getTime())) return ts;
-  const opts = { hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false, timeZone: "UTC" };
+  const opts = { hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false, timeZone: "Asia/Dhaka" };
   if (withDate) Object.assign(opts, { month: "short", day: "numeric" });
-  return `${d.toLocaleString("en-GB", opts)} UTC`;
+  return `${d.toLocaleString("en-GB", opts)} BST`;
 }
 
 export function ago(ts) {
