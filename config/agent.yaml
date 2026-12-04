@@ -6,7 +6,7 @@ reasoning:
   adapter: auto                 # auto | gemini | rules | fault
   on_ai_failure: manual_review  # manual_review: keep the rules suggestion but route to NEEDS_REVIEW
   gemini:
-    model: gemini-2.5-flash
+    model: gemini-flash-latest
     endpoint: https://generativelanguage.googleapis.com/v1beta
     timeout_seconds: 30
     max_output_tokens: 2048

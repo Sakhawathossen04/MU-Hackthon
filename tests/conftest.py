@@ -18,7 +18,19 @@ ACCEPTANCE = ROOT / "tests" / "acceptance"
 
 @pytest.fixture(autouse=True)
 def _clean_env(monkeypatch):
-    for k in ("CHABAGAN_TELEMETRY_DOWN", "CHABAGAN_TELEMETRY_PRIMARY", "CHABAGAN_TELEMETRY_SECONDARY", "CHABAGAN_GIT_FAIL_AT", "GEMINI_API_KEY", "DATABASE_URL"):
+    for k in (
+        "CHABAGAN_TELEMETRY_DOWN",
+        "CHABAGAN_TELEMETRY_PRIMARY",
+        "CHABAGAN_TELEMETRY_SECONDARY",
+        "CHABAGAN_GIT_FAIL_AT",
+        "GEMINI_API_KEY",
+        "GEMINI_MODEL",
+        "GEMINI_ENDPOINT",
+        "DATABASE_URL",
+        "POSTGRES_URL",
+        "POSTGRES_URL_NON_POOLING",
+        "POSTGRES_PRISMA_URL",
+    ):
         monkeypatch.delenv(k, raising=False)
 
 

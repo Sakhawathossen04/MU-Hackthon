@@ -28,7 +28,14 @@ class Container:
         except OSError:
             self.var = Path(tempfile.gettempdir()) / "chabagan-var"
             self.var.mkdir(parents=True, exist_ok=True)
-        url = database_url or os.environ.get("DATABASE_URL") or f"sqlite:///{self.var / 'chabagan.db'}"
+        url = (
+            database_url
+            or os.environ.get("DATABASE_URL")
+            or os.environ.get("POSTGRES_URL")
+            or os.environ.get("POSTGRES_URL_NON_POOLING")
+            or os.environ.get("POSTGRES_PRISMA_URL")
+            or f"sqlite:///{self.var / 'chabagan.db'}"
+        )
         self.cfg = load_config()
         self.store = SqlStore(url)
         self.metrics = Metrics()

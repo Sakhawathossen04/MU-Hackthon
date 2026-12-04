@@ -76,10 +76,18 @@ class SqlStore:
         self.migrate()
 
     # ------------------------------------------------------------------ connections
+    @staticmethod
+    def _clean_pg_dsn(url: str) -> str:
+        from urllib.parse import parse_qsl, urlencode, urlparse, urlunparse
+        parts = urlparse(url)
+        bad_keys = {"pgbouncer", "supa", "connection_limit", "pool_timeout"}
+        kept = [(k, v) for k, v in parse_qsl(parts.query, keep_blank_values=True) if k.lower() not in bad_keys]
+        return urlunparse(parts._replace(query=urlencode(kept)))
+
     def _connect(self):
         if self.kind == "postgres":
             import psycopg
-            conn = psycopg.connect(self.url, connect_timeout=3)
+            conn = psycopg.connect(self._clean_pg_dsn(self.url), connect_timeout=3)
             enc = conn.execute("SHOW server_encoding").fetchone()[0]
             if str(enc).upper() not in ("UTF8", "UTF-8"):
                 conn.close()

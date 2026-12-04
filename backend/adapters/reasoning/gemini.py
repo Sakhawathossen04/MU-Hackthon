@@ -71,8 +71,12 @@ class GeminiReasoning:
 
     def __init__(self, cfg: dict, breaker: CircuitBreaker = None, api_key: str = None, endpoint: str = None):
         g = cfg.get("gemini", {})
-        self.model = os.environ.get("GEMINI_MODEL", g.get("model", "gemini-2.5-flash"))
-        self.endpoint = (endpoint or os.environ.get("GEMINI_ENDPOINT") or g.get("endpoint") or "https://generativelanguage.googleapis.com/v1beta").rstrip("/")
+        raw_model = os.environ.get("GEMINI_MODEL") or g.get("model") or "gemini-flash-latest"
+        self.model = str(raw_model).strip().removeprefix("models/")
+        ep = (endpoint or os.environ.get("GEMINI_ENDPOINT") or g.get("endpoint") or "https://generativelanguage.googleapis.com/v1beta").strip().rstrip("/")
+        if ep.endswith("/models"):
+            ep = ep[: -len("/models")]
+        self.endpoint = ep
         self.timeout = float(g.get("timeout_seconds", 30))
         self.max_tokens = int(g.get("max_output_tokens", 2048))
         self._key = api_key if api_key is not None else os.environ.get("GEMINI_API_KEY", "")
@@ -83,6 +87,94 @@ class GeminiReasoning:
     @property
     def configured(self) -> bool:
         return bool(self._key)
+
+    @staticmethod
+    def _http_error_detail(err: Exception) -> str:
+        code = getattr(err, "code", None)
+        if code is None:
+            return type(err).__name__
+        detail = ""
+        try:
+            raw = err.read().decode("utf-8", errors="replace")
+            parsed = json.loads(raw)
+            msg = ((parsed.get("error") or {}).get("message") or "").strip()
+            if msg:
+                detail = f" ({msg[:160]})"
+        except Exception:
+            pass
+        return f"HTTP {code}{detail}"
+
+    def _discover_models(self) -> list[str]:
+        preferred = ["gemini-flash-latest", "gemini-2.5-flash-lite", "gemini-2.0-flash", "gemini-2.5-flash"]
+        discovered: list[str] = []
+        try:
+            req = urllib.request.Request(
+                f"{self.endpoint}/models",
+                headers={"x-goog-api-key": self._key},
+                method="GET",
+            )
+            with urllib.request.urlopen(req, timeout=min(self.timeout, 8.0)) as resp:
+                data = json.loads(resp.read().decode("utf-8", errors="replace"))
+            for m in data.get("models") or []:
+                methods = m.get("supportedGenerationMethods") or []
+                name = str(m.get("name") or "").strip().removeprefix("models/")
+                if name and ("generateContent" in methods or not methods):
+                    discovered.append(name)
+        except Exception:
+            pass
+        flash_discovered = [m for m in discovered if "flash" in m.lower() and m not in preferred]
+        ordered: list[str] = []
+        for m in preferred + flash_discovered + discovered:
+            if m and m not in ordered:
+                ordered.append(m)
+        return ordered
+
+    def _post_generate(self, model: str, body: dict) -> dict:
+        req = urllib.request.Request(
+            f"{self.endpoint}/models/{model}:generateContent",
+            data=json.dumps(body).encode(),
+            headers={"Content-Type": "application/json", "x-goog-api-key": self._key},
+            method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=self.timeout) as resp:
+            return json.loads(resp.read().decode())
+
+    def _generate(self, body: dict, label: str = "Gemini call failed") -> dict:
+        if not self._key:
+            raise AIUnavailable("GEMINI_API_KEY is not set")
+        if not self.breaker.allow():
+            raise AIUnavailable(f"circuit breaker open after {self.breaker.failures} failures")
+        try:
+            data = self._post_generate(self.model, body)
+            self.breaker.success()
+            return data
+        except urllib.error.HTTPError as e:
+            if e.code == 404:
+                tried = {self.model}
+                candidates = [m for m in self._discover_models() if m not in tried][:3]
+                last_err: Exception = e
+                for cand in candidates:
+                    tried.add(cand)
+                    try:
+                        data = self._post_generate(cand, body)
+                        self.model = cand
+                        self.name = f"gemini:{cand}"
+                        self.breaker.success()
+                        return data
+                    except urllib.error.HTTPError as ce:
+                        last_err = ce
+                        if ce.code != 404:
+                            break
+                    except (urllib.error.URLError, TimeoutError, OSError, ValueError) as ce:
+                        last_err = ce
+                        break
+                self.breaker.failure()
+                raise AIUnavailable(f"{label}: {self._http_error_detail(last_err)}") from None
+            self.breaker.failure()
+            raise AIUnavailable(f"{label}: {self._http_error_detail(e)}") from None
+        except (urllib.error.URLError, TimeoutError, OSError, ValueError) as e:
+            self.breaker.failure()
+            raise AIUnavailable(f"{label}: {self._http_error_detail(e)}") from None
 
     def _prompt(self, goal: str, transcript: list, context: dict) -> str:
         def _arg(k, v):
@@ -101,23 +193,10 @@ class GeminiReasoning:
         return "\n".join(lines)
 
     def next_step(self, goal: str, transcript: list, context: dict) -> ReasoningReply:
-        if not self._key:
-            raise AIUnavailable("GEMINI_API_KEY is not set")
-        if not self.breaker.allow():
-            raise AIUnavailable(f"circuit breaker open after {self.breaker.failures} failures")
         body = {"contents": [{"role": "user", "parts": [{"text": self._prompt(goal, transcript, context)}]}],
                 "generationConfig": {"temperature": 0.1, "maxOutputTokens": self.max_tokens, "responseMimeType": "application/json"}}
-        req = urllib.request.Request(f"{self.endpoint}/models/{self.model}:generateContent", data=json.dumps(body).encode(),
-                                     headers={"Content-Type": "application/json", "x-goog-api-key": self._key}, method="POST")
         t0 = time.monotonic()
-        try:
-            with urllib.request.urlopen(req, timeout=self.timeout) as resp:
-                data = json.loads(resp.read().decode())
-        except (urllib.error.URLError, TimeoutError, OSError, ValueError) as e:
-            self.breaker.failure()
-            msg = getattr(e, "code", None) and f"HTTP {e.code}" or type(e).__name__
-            raise AIUnavailable(f"Gemini call failed: {msg}") from None
-        self.breaker.success()
+        data = self._generate(body, label="Gemini call failed")
         try:
             text = "".join(p.get("text", "") for p in data["candidates"][0]["content"]["parts"])
         except (KeyError, IndexError, TypeError):
@@ -128,10 +207,6 @@ class GeminiReasoning:
 
     def classify_log(self, wrapped_log: str, flags_map: dict) -> dict:
         """Classify a delimited <untrusted> log line using Gemini structured JSON output."""
-        if not self._key:
-            raise AIUnavailable("GEMINI_API_KEY is not set")
-        if not self.breaker.allow():
-            raise AIUnavailable(f"circuit breaker open after {self.breaker.failures} failures")
         allowed = {k: f"{v.get('mode', '')}: {v.get('meaning', '')}" for k, v in (flags_map or {}).items()}
         allowed.update({
             "POD_CRASH": "pod_crash: single replica crash-looping",
@@ -153,21 +228,8 @@ class GeminiReasoning:
             "contents": [{"role": "user", "parts": [{"text": prompt}]}],
             "generationConfig": {"temperature": 0.1, "maxOutputTokens": 512, "responseMimeType": "application/json"},
         }
-        req = urllib.request.Request(
-            f"{self.endpoint}/models/{self.model}:generateContent",
-            data=json.dumps(body).encode(),
-            headers={"Content-Type": "application/json", "x-goog-api-key": self._key},
-            method="POST",
-        )
         t0 = time.monotonic()
-        try:
-            with urllib.request.urlopen(req, timeout=self.timeout) as resp:
-                data = json.loads(resp.read().decode())
-        except (urllib.error.URLError, TimeoutError, OSError, ValueError) as e:
-            self.breaker.failure()
-            msg = getattr(e, "code", None) and f"HTTP {e.code}" or type(e).__name__
-            raise AIUnavailable(f"Gemini classify_log failed: {msg}") from None
-        self.breaker.success()
+        data = self._generate(body, label="Gemini classify_log failed")
         text = "".join(p.get("text", "") for p in data["candidates"][0]["content"]["parts"])
         parsed = json.loads(text)
         if not isinstance(parsed, dict):
