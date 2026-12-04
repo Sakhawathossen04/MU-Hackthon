@@ -77,7 +77,9 @@ class GeminiReasoning:
         if ep.endswith("/models"):
             ep = ep[: -len("/models")]
         self.endpoint = ep
-        self.timeout = float(g.get("timeout_seconds", 30))
+        self.timeout = float(g.get("timeout_seconds", 8))
+        if os.environ.get("VERCEL"):
+            self.timeout = min(self.timeout, 8.0)
         self.max_tokens = int(g.get("max_output_tokens", 2048))
         self._key = api_key if api_key is not None else os.environ.get("GEMINI_API_KEY", "")
         b = cfg.get("breaker", {})
@@ -113,7 +115,7 @@ class GeminiReasoning:
                 headers={"x-goog-api-key": self._key},
                 method="GET",
             )
-            with urllib.request.urlopen(req, timeout=min(self.timeout, 8.0)) as resp:
+            with urllib.request.urlopen(req, timeout=min(self.timeout, 4.0)) as resp:
                 data = json.loads(resp.read().decode("utf-8", errors="replace"))
             for m in data.get("models") or []:
                 methods = m.get("supportedGenerationMethods") or []
@@ -151,7 +153,8 @@ class GeminiReasoning:
         except urllib.error.HTTPError as e:
             if e.code == 404:
                 tried = {self.model}
-                candidates = [m for m in self._discover_models() if m not in tried][:3]
+                max_fallbacks = 1 if os.environ.get("VERCEL") else 3
+                candidates = [m for m in self._discover_models() if m not in tried][:max_fallbacks]
                 last_err: Exception = e
                 for cand in candidates:
                     tried.add(cand)

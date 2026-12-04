@@ -30,17 +30,30 @@ export class ApiError extends Error {
   }
 }
 
-export async function api(path, { method = "GET", body, headers = {}, text = false } = {}) {
-  const res = await fetch(path, {
-    method,
-    headers: {
-      "Content-Type": "application/json",
-      "X-Actor": identity.actor,
-      "X-Role": identity.role,
-      ...headers,
-    },
-    body: body === undefined ? undefined : JSON.stringify(body),
-  });
+export async function api(path, { method = "GET", body, headers = {}, text = false, timeoutMs = 15000 } = {}) {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+  let res;
+  try {
+    res = await fetch(path, {
+      method,
+      signal: ctrl.signal,
+      headers: {
+        "Content-Type": "application/json",
+        "X-Actor": identity.actor,
+        "X-Role": identity.role,
+        ...headers,
+      },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+  } catch (e) {
+    if (e?.name === "AbortError") {
+      throw new ApiError(408, { error: "TIMEOUT", message: "Request timed out" });
+    }
+    throw e;
+  } finally {
+    clearTimeout(timer);
+  }
   if (text) {
     if (!res.ok) throw new ApiError(res.status, await safeJson(res));
     return res.text();

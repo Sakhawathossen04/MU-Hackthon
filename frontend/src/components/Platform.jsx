@@ -52,7 +52,7 @@ export default function Platform({ toast }) {
       } catch { if (alive) setReady({ ready: false, http: 0 }); }
     };
     load();
-    const t = setInterval(load, 4000);
+    const t = setInterval(load, 12000);
     return () => { alive = false; clearInterval(t); };
   }, [toast]);
 

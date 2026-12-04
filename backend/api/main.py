@@ -81,6 +81,14 @@ async def validation_error(_: Request, e: RequestValidationError):
 
 @app.middleware("http")
 async def observe(request: Request, call_next):
+    req_path = request.url.path
+    if req_path in ("/", "/favicon.svg") or req_path.startswith("/assets/"):
+        response = await call_next(request)
+        if req_path.startswith("/assets/"):
+            response.headers.setdefault("Cache-Control", "public, max-age=31536000, immutable")
+        else:
+            response.headers.setdefault("Cache-Control", "no-cache")
+        return response
     t0 = time.monotonic()
     c = get_container()
     try:

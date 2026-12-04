@@ -116,7 +116,7 @@ export default function IncidentList({ onOpen, toast, reloadKey }) {
     let alive = true;
     const load = () => api("/incidents").then((r) => alive && setRows(r.incidents)).catch((e) => alive && setRows((x) => x || []) && toast({ tone: "red", title: e.code, body: e.message }));
     load();
-    const t = setInterval(load, 3000);
+    const t = setInterval(load, 10000);
     return () => { alive = false; clearInterval(t); };
   }, [reloadKey, toast]);
 

@@ -51,7 +51,7 @@ export default function App() {
     };
     tick();
     api("/services").then((r) => alive && setServices(r.services)).catch(() => {});
-    const t = setInterval(tick, 5000);
+    const t = setInterval(tick, 15000);
     return () => { alive = false; clearInterval(t); };
   }, [who]);
 
