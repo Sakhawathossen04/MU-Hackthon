@@ -1,0 +1,94 @@
+# CHA-BAGAN OPS AI - SLO configuration (R1, R8).
+# Every objective, window, exclusion and threshold lives here, never in code.
+# Change the objective (e.g. 0.999 -> 0.99) and call POST /slo/recompute (or the UI
+# "Recompute" button): indicators, budgets, burn rates and tiers recompute from the
+# observations already stored in the database, without re-ingesting telemetry.
+
+services:
+  payments-api:
+    edge_path: true
+    measured_at: gateway-edge
+    objective: 0.999            # 99.9 %
+    window_days: 30
+    budgeting_method: occurrences   # occurrences | timeslices (R8)
+
+# R1 exclusions (Strategy + Specification). Each rule explains itself.
+# match keys are request-observation fields; operators: eq (default), gt, lt, in.
+exclusions:
+  - id: canary-route
+    enabled: true
+    match: { is_canary: true }
+    explain: "rollout = canary (traffic matched by an active canary route)"
+  - id: mesh-local-rate-limit
+    enabled: true
+    match: { mesh_rejected: true }
+    explain: "rejected by the mesh local rate limiter before the application saw it (429 RL)"
+  - id: retried-attempt
+    enabled: true
+    match: { attempt_number: { gt: 1 } }
+    explain: "retried attempt of a request that already counts as failed"
+
+# The same exclusions applied to the metric path (second, independent route to the SLI).
+metric_path:
+  total: http_requests_total{source="gateway-edge"}
+  errors: http_requests_errors_total{source="gateway-edge"}
+  exclusions:
+    canary-route: { label: rollout, equals: canary }
+    mesh-local-rate-limit: { label: status, equals: "429" }
+    # retried attempts are not counted by edge counters (they count logical requests);
+    # the platform shows upstream_rq_retry / upstream_rq_total beside the indicator instead.
+
+# Section 5 ladder (fixed by the statement). Long and short windows must both burn.
+burn_rate_ladder:
+  - { tier: 1, long: 1h, short: 5m,  factor: 14.4, action: page }
+  - { tier: 2, long: 6h, short: 30m, factor: 6,    action: page }
+  - { tier: 3, long: 1d, short: 2h,  factor: 3,    action: page }
+  - { tier: 4, long: 3d, short: 6h,  factor: 1,    action: page }
+
+# Part I fixtures hold only 5 minutes. Section 17 erratum 5: state the assumption used.
+#   assume_clean     - the unseen part of every long window was healthy (A: 1 h burn 11.8x, no tier fires)
+#   assume_sustained - the unseen part burned at the observed rate (A: every tier fires)
+missing_history: assume_clean
+
+severity:
+  # SEV-1 also when the fastest tier is projected to fire within this many minutes if
+  # the observed short-window burn is sustained (only for edge-wide user-visible impact).
+  project_page_within_minutes: 5
+  # Below this short-window burn there is no measured user-visible budget burn.
+  min_user_visible_burn: 1.0
+
+# R8 (72 h counters)
+counters_sli:
+  service: payments-api
+  # good / bad selectors on istio_requests_total; series that carry pod or route labels are
+  # per-pod / per-route subsets and are excluded from the aggregate (no double counting).
+  good: istio_requests_total{reporter="destination",destination_service="payments-api",response_code=~"2.."}
+  bad:
+    - istio_requests_total{reporter="destination",destination_service="payments-api",response_code=~"5.."}
+    - istio_requests_total{reporter=~"source|waypoint",source_workload="payments-api",response_code=~"5.."}
+  subset_labels: [pod, route, merchant]
+latency_sli:
+  route: /v1/payments/charge
+  threshold_ms: 300
+  # 98 %: the fixtures' healthy baseline already has ~1.0-1.5 % of charge requests above 300 ms,
+  # so a 99 % objective would burn at ~1.1x forever and tier 4 would page permanently.
+  objective: 0.98
+  # Latency-specific two-window alert (in addition to the four-tier ladder): a gray failure that
+  # began 30 minutes ago cannot yet satisfy the 1 h / 6 h long windows, but must still page.
+  alert: { long: 30m, short: 5m, factor: 6 }
+merchant_sli:
+  metric: payments_requests_total
+  objective: 0.99
+  min_events: 50
+low_traffic_guard:
+  min_events_per_window: 100     # fewer user requests than this in the short window: no page
+no_data:
+  max_gap_minutes: 1             # a scrape gap longer than this raises a no-data alert
+
+timezone:
+  store: UTC
+  display: "+06:00"              # Bangladesh Standard Time
+
+# R13: the platform's own availability SLO (non-5xx share of the API requests it served).
+platform:
+  objective: 0.99

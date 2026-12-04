@@ -1,0 +1,22 @@
+[project]
+name = "cha-bagan-ops-ai"
+version = "1.0.0"
+description = "Agentic incident commander for the Kolapata Pay service mesh (BanglaShield AI, Team 08)"
+requires-python = ">=3.11"
+
+[tool.ruff]
+line-length = 140
+target-version = "py311"
+extend-exclude = ["frontend", "var", "tools"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "B", "I"]
+ignore = ["E501", "B008", "B905", "E741", "B904", "E731"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["backend", "tests"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+filterwarnings = ["ignore::DeprecationWarning"]
