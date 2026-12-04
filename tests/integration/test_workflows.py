@@ -32,6 +32,25 @@ def test_full_lifecycle_A_with_real_git_pr(svc, worker, container):
     assert closed["closure"]["budget_consumed"] > 0
 
 
+def test_no_git_host_keeps_main_intact_and_labels_pr_simulated(svc, worker, container):
+    """Hosts without a git binary (e.g. Vercel) must never write the revert into main: a second
+    incident on the same target would otherwise diff 200 -> 200 and show an empty "Real" PR."""
+    container.git._has_git = False
+    prs = []
+    for _ in range(2):
+        inc = svc.replay(A, "alice", "responder", reasoning="rules")
+        svc.approve(inc["id"], {"action_id": first_action(inc)["action_id"]}, "carol", "approver")
+        drain(worker)
+        assert svc.get(inc["id"])["status"] == "VERIFYING"
+        prs = container.git.list_prs()
+    assert len(prs) == 2
+    for pr in prs:
+        assert "-        maxConnections: 20" in pr["diff"] and "+        maxConnections: 200" in pr["diff"]
+        assert pr["git"] == "simulated" and pr["ci"]["passed"]
+    main_copy = next((container.git.root / "infra").rglob("ledger-service.yaml")).read_text()
+    assert "maxConnections: 20\n" in main_copy
+
+
 def test_close_before_verification_is_refused(svc):
     inc = svc.replay(A, "alice", "responder", reasoning="rules")
     with pytest.raises(DomainError) as e:

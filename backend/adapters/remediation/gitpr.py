@@ -118,12 +118,17 @@ class LocalGitPR:
                 done.append("create_branch")
                 self._step("edit_fields", steps)
                 p = self._object_path(target, action.get("path"))
+                rel = p.relative_to(self.root).as_posix()
                 before_text = p.read_text()
                 doc = yaml.safe_load(before_text)
                 for c in changes:
                     _set(doc["spec"], c["field"], _num(c["to"]))
                 after_text = yaml.safe_dump(doc, sort_keys=False)
-                p.write_text(after_text)
+                # Without git there is no branch to isolate the edit, so it goes to a per-branch copy
+                # and the main copy keeps the live (broken) value, exactly as an unmerged PR would.
+                edited = p if self._has_git else self._branch_dir(branch) / rel
+                edited.parent.mkdir(parents=True, exist_ok=True)
+                edited.write_text(after_text)
                 done.append("edit_fields")
                 self._step("commit", steps)
                 protected = "".join(f"\nKeeps {x['change_id']} ({x.get('field')}): {x.get('reason')}" for x in action.get("protected_changes") or [])
@@ -139,7 +144,7 @@ class LocalGitPR:
                     sha = hashlib.sha256((after_text + body).encode("utf-8")).hexdigest()[:40]
                 done.append("commit")
                 self._step("ci_check", steps)
-                ci = self._run_ci_checks(p, changes, action.get("protected_changes") or [])
+                ci = self._run_ci_checks(edited, changes, action.get("protected_changes") or [])
                 if not ci["passed"]:
                     raise RuntimeError("CI validation failed: " + "; ".join(ci["errors"]))
                 done.append("ci_check")
@@ -147,12 +152,11 @@ class LocalGitPR:
                 if self._has_git:
                     diff = self._git("diff", "main", branch)
                 else:
-                    rel = p.relative_to(self.root).as_posix()
                     diff = "".join(difflib.unified_diff(before_text.splitlines(True), after_text.splitlines(True),
                                                         fromfile=f"a/{rel}", tofile=f"b/{rel}"))
                 pr = {"id": f"PR-{sha[:7]}", "branch": branch, "base": base[:7], "head": sha[:7], "title": title, "body": body,
                       "diff": diff, "changes": changes, "protected": action.get("protected_changes") or [], "status": "open",
-                      "ci": ci, "repo": str(self.root), "idempotency_key": idem_key,
+                      "ci": ci, "repo": str(self.root), "idempotency_key": idem_key, "git": self.mode,
                       "saga": [{"step": s, "status": "done"} for s in done + ["open_pr"]]}
                 pr_file.write_text(json.dumps(pr, indent=1))
                 return pr
@@ -210,10 +214,18 @@ class LocalGitPR:
         checks.append({"check": "protected_fields_preserved", "ok": prot_ok})
         return {"passed": not errors, "checks": checks, "errors": errors, "label": "Local manifest CI (YAML + Istio schema + protected fields)"}
 
+    @property
+    def mode(self) -> str:
+        return "real" if self._has_git else "simulated"
+
+    def _branch_dir(self, branch: str) -> Path:
+        return self.prs_dir / "branches" / _safe(branch)
+
     def _compensate(self, branch: str, done: list) -> list:
         out = []
         if not self._has_git:
             if "create_branch" in done:
+                shutil.rmtree(self._branch_dir(branch), ignore_errors=True)
                 out.append({"step": "compensate:delete_branch", "status": "done", "branch": branch})
             return out
         self._git("checkout", "-q", "-f", "main", check=False)

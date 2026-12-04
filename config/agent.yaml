@@ -8,7 +8,7 @@ reasoning:
   gemini:
     model: gemini-flash-latest
     endpoint: https://generativelanguage.googleapis.com/v1beta
-    timeout_seconds: 8
+    timeout_seconds: 8             # fail fast to the rules fallback; non-thinking flash calls answer in a few seconds
     max_output_tokens: 2048
   breaker:
     failure_threshold: 3

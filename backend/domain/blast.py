@@ -129,7 +129,7 @@ def severity(indicator: dict, ladder: list, projection: Optional[dict], blast: d
     elif projection and projection["seconds_from_now"] <= within * 60 and scope == "edge_wide":
         level, reason = "SEV-1", (f"edge-wide user-visible burn {burn:.1f}x; tier {projection['tier']} ({projection['windows']}) "
                                   f"fires in {projection['seconds_from_now']} s if sustained "
-                                  f"(long window assumes {projection['assumption'].replace('_', ' ')}; policy: within {within} min)")
+                                  f"(missing long-window history: {projection['assumption'].replace('_', ' ')}; policy: within {within} min)")
     elif burn >= min_burn:
         level, reason = "SEV-2", f"user-visible burn {burn:.1f}x below every page threshold"
     else:

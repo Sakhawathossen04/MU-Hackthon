@@ -32,8 +32,10 @@ export default function App() {
 
   useEffect(() => {
     const on = () => setRoute(parse());
+    const onWho = (e) => setWho(e.detail);
     window.addEventListener("hashchange", on);
-    return () => window.removeEventListener("hashchange", on);
+    window.addEventListener("chabagan:identity", onWho);
+    return () => { window.removeEventListener("hashchange", on); window.removeEventListener("chabagan:identity", onWho); };
   }, []);
 
   useEffect(() => {

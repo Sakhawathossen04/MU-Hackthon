@@ -462,8 +462,10 @@ def notifications(x_actor: str = Header(None), x_role: str = Header(None)):
 @app.get("/prs")
 def prs(x_actor: str = Header(None), x_role: str = Header(None)):
     _read(x_actor, x_role)
-    return {"pull_requests": get_container().git.list_prs(), "repo": str(get_container().git.root),
-            "label": "Real Git operations on a local repository (no remote is pushed)"}
+    git = get_container().git
+    label = ("Real Git operations on a local repository (no remote is pushed)" if git.mode == "real" else
+             "Simulated Git: this host has no git binary, so branch and commit are content hashes; the diff and CI checks are real")
+    return {"pull_requests": git.list_prs(), "repo": str(git.root), "git": git.mode, "label": label}
 
 
 @app.get("/observability/spans")

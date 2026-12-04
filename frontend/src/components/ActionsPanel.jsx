@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { api, getIdentity } from "../api.js";
+import { api, getIdentity, setIdentity } from "../api.js";
 import { Card, Label, Pill, Sheet, fmtPct, fmtTime } from "./ui.jsx";
 
 // Plan, approval and execution controls. The server decides what is allowed; the UI shows the
@@ -19,6 +19,26 @@ const CAN = {
 };
 
 const can = (perm) => CAN[perm].includes(getIdentity().role);
+
+// What has happened to the action since planning; once set, it replaces the plan-time verdict.
+const LIFECYCLE = {
+  approval_granted: { tone: "green", label: "Approved" },
+  action_queued: { tone: "blue", label: "Queued for the worker" },
+  action_executed: { tone: "green", label: "Executed" },
+  action_replayed: { tone: "green", label: "Executed" },
+  action_failed: { tone: "red", label: "Failed" },
+  action_refused: { tone: "red", label: "Refused at dispatch" },
+  approval_rejected: { tone: "gray", label: "Rejected" },
+};
+
+function ActAsApprover() {
+  return (
+    <span className="row gap-s wrap">
+      <span className="small muted">Approval needs the approver role.</span>
+      <button className="btn sm" onClick={() => setIdentity({ ...getIdentity(), role: "approver" })}>Act as approver (demo identity)</button>
+    </span>
+  );
+}
 
 function GuardList({ guards }) {
   return (
@@ -46,7 +66,9 @@ function ActionCard({ incident, action, act, busy }) {
   const [why, setWhy] = useState("");
   const st = incident.status;
   const approvable = ["AWAITING_APPROVAL", "ESCALATED", "PLANNING"].includes(st) && action.safety?.verdict !== "refuse";
-  const approved = rec.last === "approval_granted";
+  const grant = (rec.events || []).filter((e) => e.type === "approval_granted").pop();
+  const approved = !!grant && rec.last !== "approval_rejected";
+  const life = LIFECYCLE[rec.last];
   const executable = ["AWAITING_APPROVAL", "PLANNING"].includes(st);
 
   return (
@@ -56,9 +78,9 @@ function ActionCard({ incident, action, act, busy }) {
           <div className="row gap-s wrap">
             <span className="step-badge">Step {action.step ?? "—"}</span>
             <strong className="mono">{action.type}</strong>
-            <Pill tone={v.tone}>{v.label}</Pill>
-            {approved && <Pill tone="green">Approved by {rec.actor}</Pill>}
-            {rec.last && rec.last !== "approval_granted" && <Pill tone="gray">{rec.last.replaceAll("_", " ")}</Pill>}
+            {life ? <Pill tone={life.tone}>{life.label}</Pill> : <Pill tone={v.tone}>{v.label}</Pill>}
+            {approved && grant.actor && <Pill tone="green">Approved by {grant.actor}</Pill>}
+            {!life && rec.last && <Pill tone="gray">{rec.last.replaceAll("_", " ")}</Pill>}
             {action.edited_by && <Pill tone="purple">Edited by {action.edited_by}</Pill>}
           </div>
           <div className="mono small target">{action.target}</div>
@@ -105,9 +127,7 @@ function ActionCard({ incident, action, act, busy }) {
         {can("plan") && ["AWAITING_APPROVAL", "PLANNING", "ESCALATED"].includes(st) && action.to_value != null && (
           <button className="btn plain" disabled={busy} onClick={() => setEditing(true)}>Edit value</button>
         )}
-        {!can("approve") && approvable && action.safety?.verdict === "require_approval" && !approved && (
-          <span className="small muted">Approval needs the approver or admin role.</span>
-        )}
+        {!can("approve") && approvable && action.safety?.verdict === "require_approval" && !approved && <ActAsApprover />}
       </div>
       <Sheet open={editing} onClose={() => setEditing(false)} title={`Edit ${action.type}`}
         footer={<>
@@ -200,9 +220,11 @@ export function VerificationPanel({ incident, refresh, toast }) {
   return (
     <div className="stack">
       {pr && (
-        <Card title={`Pull request ${pr.id}`} subtitle={`${pr.branch} → main`} action={<Label kind="Real" />}>
+        <Card title={`Pull request ${pr.id}`} subtitle={`${pr.branch} → main`} action={<Label kind={pr.git === "simulated" ? "Simulated" : "Real"} />}>
           <p className="small">{pr.title}</p>
-          <p className="small muted">A real commit in the local GitOps repository (var/gitops-repo). Nothing is pushed to a remote; merging is a human decision.</p>
+          <p className="small muted">{pr.git === "simulated"
+            ? "This host has no git binary, so the branch and commit are simulated (content hash). The diff and the CI checks below are computed for real; main keeps the live value until a human merges."
+            : "A real commit in the local GitOps repository (var/gitops-repo). Nothing is pushed to a remote; merging is a human decision."}</p>
           <div className="diffview" role="region" aria-label="Diff">{(pr.diff || "").split("\n").map((l, i) => (
             <div key={i} className={l.startsWith("+") && !l.startsWith("+++") ? "add" : l.startsWith("-") && !l.startsWith("---") ? "del" : ""}>{l || " "}</div>
           ))}</div>
@@ -254,7 +276,7 @@ export function VerificationPanel({ incident, refresh, toast }) {
         {incident.status === "VERIFYING" && v.ok && can("close") && (
           <div className="action-bar"><button className="btn primary" disabled={busy} onClick={close}>Close incident</button></div>
         )}
-        {incident.status === "VERIFYING" && v.ok && !can("close") && <p className="small muted">Closing needs the approver or admin role.</p>}
+        {incident.status === "VERIFYING" && v.ok && !can("close") && <ActAsApprover />}
       </Card>
     </div>
   );

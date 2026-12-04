@@ -324,7 +324,9 @@ function Review({ id, toast }) {
 
 export default function IncidentDetail({ id, services, onBack, toast }) {
   const [inc, setInc] = useState(null);
-  const [tab, setTab] = useState("overview");
+  // kept per incident so switching the demo role (which remounts this view) stays on the same tab
+  const [tab, setTabState] = useState(() => { try { return sessionStorage.getItem(`chabagan.tab.${id}`) || "overview"; } catch { return "overview"; } });
+  const setTab = (t) => { setTabState(t); try { sessionStorage.setItem(`chabagan.tab.${id}`, t); } catch { /* ignore */ } };
   const [error, setError] = useState(null);
   const [admin, setAdmin] = useState(false);
   const version = useRef(-1);

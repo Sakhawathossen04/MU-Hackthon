@@ -149,6 +149,7 @@ def test_no_scenario_ids_hard_coded_in_platform_code():
 
 def test_r7_pipeline_faults_detect_all_four_conditions():
     from datetime import datetime, timezone
+
     from backend.domain.evidence import EvidenceSet, pipeline_faults
     from backend.domain.model import LogLine, Span
     now = datetime.now(timezone.utc)

@@ -17,6 +17,7 @@ export default function Platform({ toast }) {
   const [ready, setReady] = useState(null);
   const [slo, setSlo] = useState(null);
   const [prs, setPrs] = useState([]);
+  const [prMeta, setPrMeta] = useState({ git: "real", label: "" });
   const [cal, setCal] = useState(null);
   const [own, setOwn] = useState(null);
   const [svcRows, setSvcRows] = useState([]);
@@ -42,7 +43,7 @@ export default function Platform({ toast }) {
       try {
         const [a, s, p, c, dash] = await Promise.all([api("/alerts"), api("/slo"), api("/prs"), api("/calibration"), api("/dashboard")]);
         if (!alive) return;
-        setD(a); setSlo(s); setPrs(p.pull_requests || []); setCal(c); setOwn(dash.api?.own_slo || null);
+        setD(a); setSlo(s); setPrs(p.pull_requests || []); setPrMeta({ git: p.git || "real", label: p.label || "" }); setCal(c); setOwn(dash.api?.own_slo || null);
         setSvcRows(dash.services || []); setApiInfo(dash.api || null);
       } catch (e) { toast({ tone: "red", title: e.code, body: e.message }); }
       try {
@@ -160,7 +161,8 @@ export default function Platform({ toast }) {
         </Card>
       </div>
 
-      <Card title="Remediation pull requests" subtitle="Real commits in the local GitOps repository; never pushed" action={<Label kind="Real" />}>
+      <Card title="Remediation pull requests" subtitle={prMeta.git === "real" ? "Real commits in the local GitOps repository; never pushed" : prMeta.label}
+        action={<Label kind={prMeta.git === "real" ? "Real" : "Simulated"} />}>
         {!prs.length && <p className="muted">No PRs yet.</p>}
         <ul className="plain-list">{prs.slice().reverse().map((pr) => (
           <li key={pr.id}><strong className="mono">{pr.id}</strong> {pr.title} <span className="small muted mono">{pr.branch}</span></li>

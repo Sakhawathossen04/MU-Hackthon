@@ -7,7 +7,7 @@ const SEV_ORDER = { "SEV-1": 0, "SEV-2": 1, "SEV-3": 2, UNATTRIBUTED: 3 };
 
 export function ReplaySheet({ open, onClose, onCreated, toast }) {
   const [mode, setMode] = useState("fixtures");
-  const [fixtures, setFixtures] = useState([]);
+  const [fixtures, setFixtures] = useState(null);
   const [pick, setPick] = useState("");
   const [rawJson, setRawJson] = useState("");
   const [label, setLabel] = useState("custom-upload");
@@ -16,11 +16,15 @@ export function ReplaySheet({ open, onClose, onCreated, toast }) {
   const [q, setQ] = useState("");
   useEffect(() => {
     if (!open) return;
-    api("/fixtures").then((r) => setFixtures(r.fixtures)).catch((e) => toast({ tone: "red", title: e.code, body: e.message }));
+    api("/fixtures").then((r) => {
+      setFixtures(r.fixtures);
+      // the demo's starting point; a judge can still pick any other scenario
+      setPick((p) => p || (r.fixtures.find((f) => f.fixture === "corrected/scenario-A.compact.json") || {}).fixture || "");
+    }).catch((e) => { setFixtures([]); toast({ tone: "red", title: e.code, body: e.message }); });
   }, [open, toast]);
   const groups = useMemo(() => {
     const g = {};
-    for (const f of fixtures) {
+    for (const f of fixtures || []) {
       if (q && !`${f.fixture} ${f.title}`.toLowerCase().includes(q.toLowerCase())) continue;
       (g[f.group] ||= []).push(f);
     }
@@ -71,7 +75,8 @@ export function ReplaySheet({ open, onClose, onCreated, toast }) {
       {mode === "fixtures" ? (
         <>
           <label className="field"><span>Search</span><input value={q} onChange={(e) => setQ(e.target.value)} placeholder="scenario, title…" /></label>
-          <div className="fixture-list" role="radiogroup" aria-label="Observation documents">
+          <div className="fixture-list" role="radiogroup" aria-label="Observation documents" aria-busy={fixtures === null}>
+            {fixtures === null && <p className="muted small" role="status">Loading the bundled scenarios…</p>}
             {Object.entries(groups).map(([g, list]) => (
               <div key={g}>
                 <div className="group-h">{g}</div>

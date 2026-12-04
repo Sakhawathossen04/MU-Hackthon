@@ -132,6 +132,18 @@ class GeminiReasoning:
         return ordered
 
     def _post_generate(self, model: str, body: dict) -> dict:
+        # Flash aliases resolve to thinking models whose reasoning pass can outlast the timeout on a
+        # serverless host; the agent loop already supplies the step-by-step structure, so turn it off.
+        if "flash" in model.lower() and "thinkingConfig" not in body.get("generationConfig", {}):
+            lean = {**body, "generationConfig": {**body.get("generationConfig", {}), "thinkingConfig": {"thinkingBudget": 0}}}
+            try:
+                return self._post(model, lean)
+            except urllib.error.HTTPError as e:
+                if e.code != 400:          # a model that refuses the setting answers 400; retry once without it
+                    raise
+        return self._post(model, body)
+
+    def _post(self, model: str, body: dict) -> dict:
         req = urllib.request.Request(
             f"{self.endpoint}/models/{model}:generateContent",
             data=json.dumps(body).encode(),

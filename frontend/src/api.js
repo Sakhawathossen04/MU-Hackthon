@@ -18,6 +18,7 @@ export function getIdentity() {
 export function setIdentity(next) {
   identity = next;
   try { localStorage.setItem("chabagan.identity", JSON.stringify(next)); } catch { /* ignore */ }
+  window.dispatchEvent(new CustomEvent("chabagan:identity", { detail: next }));
 }
 
 export class ApiError extends Error {

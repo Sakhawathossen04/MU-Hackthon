@@ -215,10 +215,15 @@ def test_path_traversal_fixture_rejected(client):
 class _Fake(BaseHTTPRequestHandler):
     seen: list = []
     status = 200
+    reject_thinking = False
 
     def do_POST(self):  # noqa: N802
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         _Fake.seen.append({"path": self.path, "key": self.headers.get("x-goog-api-key"), "body": body})
+        if _Fake.reject_thinking and "thinkingConfig" in body.get("generationConfig", {}):
+            self.send_response(400)
+            self.end_headers()
+            return
         if _Fake.status != 200:
             self.send_response(_Fake.status)
             self.end_headers()
@@ -240,7 +245,7 @@ class _Fake(BaseHTTPRequestHandler):
 def fake_gemini(monkeypatch):
     srv = HTTPServer(("127.0.0.1", 0), _Fake)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
-    _Fake.seen, _Fake.status = [], 200
+    _Fake.seen, _Fake.status, _Fake.reject_thinking = [], 200, False
     from backend.app import service
     service._BREAKER.b = None
     monkeypatch.setenv("GEMINI_API_KEY", "test-key-not-real")
@@ -259,6 +264,21 @@ def test_gemini_adapter_calls_api_with_header_key(svc, fake_gemini):
     assert inc["ai_status"]["adapter"].startswith("gemini")
     # the deterministic cross-check still produced the evidence-backed attribution
     assert inc["attribution"]["status"] == "attributed"
+
+
+def test_gemini_flash_calls_disable_thinking_and_fall_back_if_rejected(svc, fake_gemini):
+    """Flash aliases now resolve to thinking models that can outlast the timeout; the adapter turns
+    thinking off, and if a model rejects that setting (HTTP 400) it retries once without it."""
+    svc.replay(A, "alice", "responder", reasoning="gemini")
+    first = fake_gemini.seen[0]["body"]["generationConfig"]
+    assert first["thinkingConfig"] == {"thinkingBudget": 0}
+
+    fake_gemini.seen.clear()
+    fake_gemini.reject_thinking = True
+    inc = svc.replay("corrected/scenario-E.compact.json", "alice", "responder", reasoning="gemini")
+    assert inc["ai_status"]["status"] == "ok"
+    bodies = [c["body"]["generationConfig"] for c in fake_gemini.seen[:2]]
+    assert "thinkingConfig" in bodies[0] and "thinkingConfig" not in bodies[1]
 
 
 def test_gemini_http_500_opens_breaker_and_routes_to_review(svc, fake_gemini):
