@@ -45,7 +45,7 @@ from backend.domain.lifecycle import (
     check_transition,
     new_event,
 )
-from backend.domain.model import digest, iso
+from backend.domain.model import digest, iso, parse_ts
 from backend.domain.safety import APPROVAL, REFUSE, GuardContext, run_chain
 from backend.domain.verification import verify
 
@@ -1074,14 +1074,14 @@ class IncidentService:
                                             note=f"coalesced alert from {svc} into {matched_id} (shared upstream {upstream})")])
                 results.append({"incident_id": matched_id, "coalesced": True, "service": svc, "upstream": upstream})
             else:
-                inc_id = self.store.next_incident_id()
-                inc = Incident.rebuild(inc_id, [])
+                inc_id = f"INC-{self.store.next_incident_number():04d}"
+                inc = Incident(inc_id)
                 source = {"fixture": "alert-stream", "reading": "live-alerts", "alert_upstream": upstream, "last_alert_at": iso(ts)}
                 summary = str(raw.get("summary") or f"Alert storm on upstream {upstream} (first seen on {svc})")[:200]
                 self._commit(inc, [self._ev(inc, "incident_detected", actor, role,
                                             {"title": summary, "service": upstream, "source": source,
                                              "severity": raw.get("severity") or "SEV-1"},
-                                            to=Status.DETECTED, note=f"opened from alert on {svc} (upstream {upstream})"),
+                                            note=f"opened from alert on {svc} (upstream {upstream})"),
                                    self._ev(inc, "alert_coalesced", actor, role,
                                             {"service": svc, "upstream": upstream, "ts": iso(ts), "summary": summary},
                                             note=f"initial alert from {svc} (upstream {upstream})")])
