@@ -4,6 +4,12 @@ version = "1.0.0"
 description = "Agentic incident commander for the Kolapata Pay service mesh (BanglaShield AI, Team 08)"
 requires-python = ">=3.11"
 
+[tool.vercel]
+entrypoint = "backend.api.main:app"
+
+[tool.vercel.scripts]
+build = "npm --prefix frontend ci --no-audit --no-fund && npm --prefix frontend run build && rm -rf frontend/node_modules"
+
 [tool.ruff]
 line-length = 140
 target-version = "py311"

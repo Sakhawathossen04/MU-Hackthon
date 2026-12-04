@@ -17,6 +17,7 @@ from typing import Optional
 
 from fastapi import Body, FastAPI, Header, Query, Request
 from fastapi.exceptions import RequestValidationError
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
@@ -38,6 +39,15 @@ def get_container() -> Container:
 
 app = FastAPI(title="CHA-BAGAN OPS AI", version=VERSION,
               description="Agentic incident commander for the Kolapata Pay service mesh (BanglaShield AI, Team 08)")
+
+_cors_origins = [o.strip() for o in os.environ.get("CHABAGAN_CORS_ORIGINS", "*").split(",") if o.strip()]
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=_cors_origins,
+    allow_credentials="*" not in _cors_origins,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
 
 
 def err(status: int, code: str, message: str, detail: str = "", **extra) -> JSONResponse:
@@ -180,7 +190,7 @@ def fixtures(x_actor: str = Header(None), x_role: str = Header(None)):
     _read(x_actor, x_role)
     out = []
     for p in sorted(FIXTURES_DIR.rglob("*.json")):
-        rel = str(p.relative_to(FIXTURES_DIR))
+        rel = p.relative_to(FIXTURES_DIR).as_posix()
         if rel.endswith("index.json") or rel.startswith("agentic/"):
             continue
         try:
@@ -332,7 +342,8 @@ async def stream(incident_id: str, request: Request):
 
     async def gen():
         last = -1
-        for _ in range(600):
+        max_ticks = 20 if os.environ.get("VERCEL") else 600
+        for _ in range(max_ticks):
             if await request.is_disconnected():
                 break
             evs = get_container().store.load(incident_id)
@@ -571,3 +582,12 @@ def spa(rest: str):
 def favicon():
     f = DIST / "favicon.svg"
     return FileResponse(f) if f.exists() else Response(status_code=404)
+
+
+@app.get("/assets/{asset_path:path}", include_in_schema=False)
+def fallback_asset(asset_path: str):
+    assets_root = (DIST / "assets").resolve()
+    target = (assets_root / asset_path).resolve()
+    if target.is_file() and target.is_relative_to(assets_root):
+        return FileResponse(target)
+    return Response(status_code=404)

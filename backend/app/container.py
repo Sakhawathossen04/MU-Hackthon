@@ -3,6 +3,7 @@ which concrete adapters exist (hexagonal architecture)."""
 from __future__ import annotations
 
 import os
+import tempfile
 from pathlib import Path
 
 from backend.adapters.fixture.telemetry import FixtureTelemetry
@@ -20,8 +21,13 @@ from backend.app.service import IncidentService
 class Container:
     def __init__(self, database_url: str = None, instance: str = None, var_dir: Path = None, fixtures_dir: Path = None):
         self.instance = instance or os.environ.get("CHABAGAN_INSTANCE", "api-1")
-        self.var = Path(var_dir or os.environ.get("CHABAGAN_VAR_DIR", ROOT / "var"))
-        self.var.mkdir(parents=True, exist_ok=True)
+        default_var = Path(tempfile.gettempdir()) / "chabagan-var" if os.environ.get("VERCEL") else ROOT / "var"
+        self.var = Path(var_dir or os.environ.get("CHABAGAN_VAR_DIR", default_var))
+        try:
+            self.var.mkdir(parents=True, exist_ok=True)
+        except OSError:
+            self.var = Path(tempfile.gettempdir()) / "chabagan-var"
+            self.var.mkdir(parents=True, exist_ok=True)
         url = database_url or os.environ.get("DATABASE_URL") or f"sqlite:///{self.var / 'chabagan.db'}"
         self.cfg = load_config()
         self.store = SqlStore(url)

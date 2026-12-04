@@ -10,9 +10,12 @@ Opening a PR is idempotent per idempotency key.
 """
 from __future__ import annotations
 
+import difflib
+import hashlib
 import json
 import os
 import re
+import shutil
 import subprocess
 import threading
 from pathlib import Path
@@ -38,6 +41,7 @@ class LocalGitPR:
         self.prs_dir = self.root.parent / (self.root.name + "-prs")
         self.fail_at = fail_at or os.environ.get("CHABAGAN_GIT_FAIL_AT")   # chaos test hook
         self.lock = threading.Lock()
+        self._has_git = shutil.which("git") is not None
 
     # ---------------------------------------------------------------- git helpers
     def _git(self, *args, check=True) -> str:
@@ -48,10 +52,12 @@ class LocalGitPR:
         return r.stdout.strip()
 
     def ensure_repo(self) -> None:
-        if (self.root / ".git").exists():
-            return
         self.root.mkdir(parents=True, exist_ok=True)
         self.prs_dir.mkdir(parents=True, exist_ok=True)
+        if not self._has_git:
+            return
+        if (self.root / ".git").exists():
+            return
         self._git("init", "-q", "-b", "main")
         (self.root / "README.md").write_text("Local GitOps repository used by CHA-BAGAN OPS AI for R11 remediation PRs.\n")
         self._git("add", "README.md")
@@ -70,7 +76,7 @@ class LocalGitPR:
         self.ensure_repo()
         p = self._object_path(target, path_hint)
         if p.exists():
-            return self._git("rev-parse", "HEAD")
+            return self._git("rev-parse", "HEAD") if self._has_git else hashlib.sha256(p.read_bytes()).hexdigest()[:40]
         kind, name = target.split("/", 1)
         doc = {"apiVersion": "networking.istio.io/v1", "kind": kind, "metadata": {"name": name, "namespace": "payments"},
                "spec": {"host": f"{name}.payments.svc.cluster.local"}}
@@ -78,6 +84,8 @@ class LocalGitPR:
             _set(doc["spec"], f, v)
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_text(yaml.safe_dump(doc, sort_keys=False))
+        if not self._has_git:
+            return hashlib.sha256(p.read_bytes()).hexdigest()[:40]
         self._git("add", str(p.relative_to(self.root)))
         msg = "seed " + target + "".join(f"\n\nrecorded change {h}" for h in history)
         self._git("commit", "-q", "-m", msg)
@@ -105,27 +113,38 @@ class LocalGitPR:
             steps, done = [], []
             try:
                 self._step("create_branch", steps)
-                self._git("checkout", "-q", "-B", branch, "main")
+                if self._has_git:
+                    self._git("checkout", "-q", "-B", branch, "main")
                 done.append("create_branch")
                 self._step("edit_fields", steps)
                 p = self._object_path(target, action.get("path"))
-                doc = yaml.safe_load(p.read_text())
+                before_text = p.read_text()
+                doc = yaml.safe_load(before_text)
                 for c in changes:
                     _set(doc["spec"], c["field"], _num(c["to"]))
-                p.write_text(yaml.safe_dump(doc, sort_keys=False))
+                after_text = yaml.safe_dump(doc, sort_keys=False)
+                p.write_text(after_text)
                 done.append("edit_fields")
                 self._step("commit", steps)
-                self._git("add", str(p.relative_to(self.root)))
                 protected = "".join(f"\nKeeps {x['change_id']} ({x.get('field')}): {x.get('reason')}" for x in action.get("protected_changes") or [])
                 title = f"Revert {action.get('reverts_change')} field(s) on {target} ({incident['id']})"
                 body = (f"{title}\n\n" + "\n".join(f"{c['field']}: {c.get('from')} -> {c['to']}" for c in changes)
                         + protected + f"\n\nIncident: {incident['id']}\nIdempotency-Key: {idem_key}\nOpened by CHA-BAGAN OPS AI after "
                           "human approval; merge is a human decision.")
-                self._git("commit", "-q", "-m", body)
-                sha = self._git("rev-parse", "HEAD")
+                if self._has_git:
+                    self._git("add", str(p.relative_to(self.root)))
+                    self._git("commit", "-q", "-m", body)
+                    sha = self._git("rev-parse", "HEAD")
+                else:
+                    sha = hashlib.sha256((after_text + body).encode("utf-8")).hexdigest()[:40]
                 done.append("commit")
                 self._step("open_pr", steps)
-                diff = self._git("diff", "main", branch)
+                if self._has_git:
+                    diff = self._git("diff", "main", branch)
+                else:
+                    rel = p.relative_to(self.root).as_posix()
+                    diff = "".join(difflib.unified_diff(before_text.splitlines(True), after_text.splitlines(True),
+                                                        fromfile=f"a/{rel}", tofile=f"b/{rel}"))
                 pr = {"id": f"PR-{sha[:7]}", "branch": branch, "base": base[:7], "head": sha[:7], "title": title, "body": body,
                       "diff": diff, "changes": changes, "protected": action.get("protected_changes") or [], "status": "open",
                       "repo": str(self.root), "idempotency_key": idem_key, "saga": [{"step": s, "status": "done"} for s in done + ["open_pr"]]}
@@ -137,7 +156,8 @@ class LocalGitPR:
                                  [{"step": s, "status": "done"} for s in done] + [{"step": steps[-1] if steps else "?", "status": "failed",
                                                                                     "error": str(e)[:200]}] + comp) from e
             finally:
-                self._git("checkout", "-q", "main", check=False)
+                if self._has_git:
+                    self._git("checkout", "-q", "main", check=False)
 
     def _step(self, name: str, steps: list) -> None:
         steps.append(name)
@@ -146,6 +166,10 @@ class LocalGitPR:
 
     def _compensate(self, branch: str, done: list) -> list:
         out = []
+        if not self._has_git:
+            if "create_branch" in done:
+                out.append({"step": "compensate:delete_branch", "status": "done", "branch": branch})
+            return out
         self._git("checkout", "-q", "-f", "main", check=False)
         if "create_branch" in done:
             self._git("branch", "-D", branch, check=False)
