@@ -138,6 +138,11 @@ class LocalGitPR:
                 else:
                     sha = hashlib.sha256((after_text + body).encode("utf-8")).hexdigest()[:40]
                 done.append("commit")
+                self._step("ci_check", steps)
+                ci = self._run_ci_checks(p, changes, action.get("protected_changes") or [])
+                if not ci["passed"]:
+                    raise RuntimeError("CI validation failed: " + "; ".join(ci["errors"]))
+                done.append("ci_check")
                 self._step("open_pr", steps)
                 if self._has_git:
                     diff = self._git("diff", "main", branch)
@@ -147,7 +152,8 @@ class LocalGitPR:
                                                         fromfile=f"a/{rel}", tofile=f"b/{rel}"))
                 pr = {"id": f"PR-{sha[:7]}", "branch": branch, "base": base[:7], "head": sha[:7], "title": title, "body": body,
                       "diff": diff, "changes": changes, "protected": action.get("protected_changes") or [], "status": "open",
-                      "repo": str(self.root), "idempotency_key": idem_key, "saga": [{"step": s, "status": "done"} for s in done + ["open_pr"]]}
+                      "ci": ci, "repo": str(self.root), "idempotency_key": idem_key,
+                      "saga": [{"step": s, "status": "done"} for s in done + ["open_pr"]]}
                 pr_file.write_text(json.dumps(pr, indent=1))
                 return pr
             except Exception as e:
@@ -163,6 +169,46 @@ class LocalGitPR:
         steps.append(name)
         if self.fail_at == name:
             raise RuntimeError(f"injected failure at {name}")
+
+    @staticmethod
+    def _run_ci_checks(manifest_path: Path, changes: list, protected: list) -> dict:
+        """Real local manifest CI validation (YAML syntax, Istio schema, target bounds, protected fields)."""
+        checks, errors = [], []
+        try:
+            doc = yaml.safe_load(manifest_path.read_text())
+            checks.append({"check": "yaml_parse", "ok": isinstance(doc, dict)})
+            if not isinstance(doc, dict):
+                errors.append("manifest did not parse to a YAML mapping")
+                return {"passed": False, "checks": checks, "errors": errors, "label": "Local manifest CI"}
+        except Exception as e:
+            checks.append({"check": "yaml_parse", "ok": False})
+            return {"passed": False, "checks": checks, "errors": [str(e)], "label": "Local manifest CI"}
+        schema_ok = bool(doc.get("apiVersion") and doc.get("kind") and (doc.get("metadata") or {}).get("name") and isinstance(doc.get("spec"), dict))
+        checks.append({"check": "istio_manifest_schema", "ok": schema_ok})
+        if not schema_ok:
+            errors.append("missing required Kubernetes/Istio fields (apiVersion, kind, metadata.name, spec)")
+        spec = doc.get("spec") or {}
+        targets_ok = True
+        for c in changes:
+            val = _get(spec, c["field"])
+            expected = _num(c["to"])
+            if val != expected:
+                targets_ok = False
+                errors.append(f"field {c['field']} is {val!r}, expected {expected!r}")
+            if any(k in c["field"] for k in ("maxConnections", "MaxPendingRequests", "MaxRequests")):
+                if not isinstance(val, (int, float)) or val < 1:
+                    targets_ok = False
+                    errors.append(f"pool limit {c['field']} must be >= 1, got {val!r}")
+        checks.append({"check": "target_fields_and_bounds", "ok": targets_ok})
+        prot_ok = True
+        for pr in protected:
+            if pr.get("field") and pr.get("value") is not None:
+                cur = _get(spec, pr["field"])
+                if cur != _num(pr["value"]):
+                    prot_ok = False
+                    errors.append(f"protected change {pr.get('change_id')} field {pr['field']} was clobbered ({cur!r} != {_num(pr['value'])!r})")
+        checks.append({"check": "protected_fields_preserved", "ok": prot_ok})
+        return {"passed": not errors, "checks": checks, "errors": errors, "label": "Local manifest CI (YAML + Istio schema + protected fields)"}
 
     def _compensate(self, branch: str, done: list) -> list:
         out = []
@@ -190,6 +236,15 @@ def _set(d: dict, dotted: str, value) -> None:
     for p in parts[:-1]:
         d = d.setdefault(p, {})
     d[parts[-1]] = value
+
+
+def _get(d: dict, dotted: str):
+    cur = d
+    for p in dotted.split("."):
+        if not isinstance(cur, dict) or p not in cur:
+            return None
+        cur = cur[p]
+    return cur
 
 
 def _num(v):

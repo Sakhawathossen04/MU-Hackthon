@@ -139,11 +139,32 @@ def _counter_slo(bundle: TelemetryBundle, cfg: dict) -> dict:
             lw, sw = lat.burn(end, range_seconds(al["long"]) // 60, lobj), lat.burn(end, range_seconds(al["short"]) // 60, lobj)
             alert = {"windows": f"{al['long']}/{al['short']}", "threshold": al["factor"], "long": lw.as_dict(), "short": sw.as_dict(),
                      "fires": bool(lw.burn is not None and sw.burn is not None and lw.burn >= al["factor"] and sw.burn >= al["factor"])}
+        queueing_before_503 = None
+        if lon is not None and on is not None and lon < on:
+            lead_min = (on - lon) * (sli.step // 60)
+            queueing_before_503 = {
+                "detected": True,
+                "lead_minutes": lead_min,
+                "latency_onset": iso(slo72.sli_time(lat, lon)),
+                "availability_onset": iso(slo72.sli_time(sli, on)),
+                "statement": f"queueing showed on latency {lead_min} min before the first 503 "
+                             f"({iso(slo72.sli_time(lat, lon))} vs {iso(slo72.sli_time(sli, on))})",
+            }
+        elif lon is not None and on is None:
+            queueing_before_503 = {
+                "detected": True,
+                "lead_minutes": None,
+                "latency_onset": iso(slo72.sli_time(lat, lon)),
+                "availability_onset": None,
+                "statement": f"queueing showed on latency at {iso(slo72.sli_time(lat, lon))} with no 503 onset yet",
+            }
         latency = {"route": lat_cfg.get("route"), "threshold_ms": lat_cfg.get("threshold_ms"), "objective": lobj,
                    "ladder": lladder, "alert": alert,
                    "fires": any(t["fires"] for t in lladder) or bool(alert and alert["fires"]),
                    "slow_share_30m": (lb / (lg + lb)) if (lg + lb) else None,
                    "onset": iso(slo72.sli_time(lat, lon)) if lon is not None else None,
+                   "onset_index": lon,
+                   "queueing_before_503": queueing_before_503,
                    "burn_5m": lat.burn(end, 5, lobj).burn, "burn_1h": lat.burn(end, 60, lobj).burn}
     # resets are detected on every counter series, including per-pod series the SLI leaves out
     # (they would double-count the service-level series); each one is handled as an increase.
@@ -182,6 +203,8 @@ def _counter_slo(bundle: TelemetryBundle, cfg: dict) -> dict:
                  if burn5 is not None else "no data in the last 5 minutes")
     if latency:
         statement += f"; latency SLI ({latency['route']} < {latency['threshold_ms']} ms) " + ("fires" if latency["fires"] else "does not fire")
+        if latency.get("queueing_before_503"):
+            statement += f"; {latency['queueing_before_503']['statement']}"
     return {
         "mode": "counters", "service": service, "objective": objective, "window_days": svc.get("window_days", 30),
         "observed_window": {"start": iso(bundle.window_start), "end": iso(bundle.window_end),

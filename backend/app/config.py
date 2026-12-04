@@ -8,7 +8,8 @@ from pathlib import Path
 
 import yaml
 
-ROOT = Path(__file__).resolve().parents[2]
+_FILE_ROOT = Path(__file__).resolve().parents[2]
+ROOT = _FILE_ROOT if (_FILE_ROOT / "config").exists() else Path.cwd()
 CONFIG_DIR = Path(os.environ.get("CHABAGAN_CONFIG_DIR", ROOT / "config"))
 FIXTURES_DIR = Path(os.environ.get("CHABAGAN_FIXTURES_DIR", ROOT / "fixtures"))
 FILES = {"slo": "slo.yaml", "agent": "agent.yaml", "safety": "safety.yaml", "mechanisms": "mechanisms.yaml"}

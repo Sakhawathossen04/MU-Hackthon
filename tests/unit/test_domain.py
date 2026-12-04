@@ -145,3 +145,21 @@ def test_no_scenario_ids_hard_coded_in_platform_code():
     pat = re.compile(r"""["'](a41f9c2|f3e8d21|c0ffe42|e19b7d3|scenario-[A-R])["']""")
     hits = [(p.name, m.group(0)) for p in (ROOT / "backend").rglob("*.py") for m in pat.finditer(p.read_text())]
     assert not hits, hits
+
+
+def test_r7_pipeline_faults_detect_all_four_conditions():
+    from datetime import datetime, timezone
+    from backend.domain.evidence import EvidenceSet, pipeline_faults
+    from backend.domain.model import LogLine, Span
+    now = datetime.now(timezone.utc)
+    ev = EvidenceSet(
+        logs=[LogLine(id="L1", ts=now, service="payments-api", level="error", message="503", trace_id="missing-trace")],
+        spans=[
+            Span(id="S1", trace_id="t1", span_id="sp1", parent_span_id="", service="payments-api", span_kind="CLIENT",
+                 status_code="ERROR", attributes={}, duration_ms=10),
+            Span(id="S2", trace_id="t2", span_id="sp2", parent_span_id="absent-parent", service="ledger-service",
+                 span_kind="SERVER", status_code="ERROR", attributes={}, duration_ms=10),
+        ],
+    )
+    faults = {f["fault"] for f in pipeline_faults(ev, {"no_data_alerts": [{"series": "M1", "minutes": 2}]})}
+    assert faults == {"broken_traceparent", "split_tail_sampler", "dropped_exemplars_or_traces", "collector_or_scrape_outage"}

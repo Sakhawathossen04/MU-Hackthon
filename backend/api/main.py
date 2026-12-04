@@ -100,6 +100,22 @@ def svc():
     return get_container().service
 
 
+def _serverless_inline_worker() -> bool:
+    return bool(os.environ.get("VERCEL") or os.environ.get("CHABAGAN_INLINE_WORKER") == "1")
+
+
+def _drain_outbox_if_serverless(max_ticks: int = 8) -> None:
+    """On serverless hosts (e.g. Vercel) no separate worker daemon runs; drain the transactional
+    outbox through the exact same Worker.tick() path so Approve -> Execute -> Verify works live."""
+    if not _serverless_inline_worker():
+        return
+    from backend.app.worker import Worker
+    w = Worker(get_container(), name=f"serverless-{get_container().instance}")
+    for _ in range(max_ticks):
+        if not w.tick():
+            break
+
+
 def _read(actor, role):
     a, r = caller(actor, role)
     svc().require(r, "read", a)
@@ -116,6 +132,9 @@ def healthz():
 def readyz():
     c = get_container()
     store = c.store.health()
+    if store.get("ok") and _serverless_inline_worker() and not c.store.kv_get("worker_heartbeat"):
+        c.store.kv_set("worker_heartbeat", {"worker": f"serverless-{c.instance}", "at": datetime.now(timezone.utc).isoformat(),
+                                            "processed": 0, "mode": "serverless-inline"})
     hb = c.store.kv_get("worker_heartbeat") if store.get("ok") else None
     hb_age = (datetime.now(timezone.utc) - datetime.fromisoformat(hb["at"])).total_seconds() if hb else None
     breaker = None
@@ -208,7 +227,9 @@ def fixtures(x_actor: str = Header(None), x_role: str = Header(None)):
 @app.post("/incidents/replay", status_code=201)
 def replay(body: dict = Body(...), x_actor: str = Header(None), x_role: str = Header(None)):
     a, r = caller(x_actor, x_role)
-    return svc().replay(body.get("fixture"), a, r, reasoning=body.get("reasoning"), wait=not body.get("async", False))
+    res = svc().replay(body.get("fixture"), a, r, reasoning=body.get("reasoning"), wait=not body.get("async", False))
+    _drain_outbox_if_serverless()
+    return svc().get(res["id"]) if _serverless_inline_worker() and isinstance(res, dict) and res.get("id") else res
 
 
 @app.post("/incidents/upload", status_code=201)
@@ -275,7 +296,9 @@ def edit_action(incident_id: str, action_id: str, body: dict = Body(...), x_acto
 @app.post("/incidents/{incident_id}/approvals")
 def approvals(incident_id: str, body: dict = Body(...), x_actor: str = Header(None), x_role: str = Header(None)):
     a, r = caller(x_actor, x_role)
-    return svc().approve(incident_id, body, a, r)
+    res = svc().approve(incident_id, body, a, r)
+    _drain_outbox_if_serverless()
+    return svc().get(incident_id) if _serverless_inline_worker() else res
 
 
 @app.post("/incidents/{incident_id}/actions")
@@ -283,13 +306,18 @@ def actions(incident_id: str, body: dict = Body(...), x_actor: str = Header(None
             idempotency_key: Optional[str] = Header(None)):
     a, r = caller(body.get("actor") or x_actor, x_role)
     status, out = svc().execute(incident_id, body, a, r, idempotency_key)
+    if status == 202 and _serverless_inline_worker():
+        _drain_outbox_if_serverless()
+        out["incident"] = svc().get(incident_id)
     return JSONResponse(status_code=status, content=json.loads(json.dumps(out, default=str)))
 
 
 @app.post("/incidents/{incident_id}/actions/auto")
 def actions_auto(incident_id: str, x_actor: str = Header(None), x_role: str = Header(None)):
     a, r = caller(x_actor, x_role)
-    return svc().rerun_action_auto(incident_id, a, r)
+    res = svc().rerun_action_auto(incident_id, a, r)
+    _drain_outbox_if_serverless()
+    return svc().get(incident_id) if _serverless_inline_worker() else res
 
 
 @app.post("/incidents/{incident_id}/verification")

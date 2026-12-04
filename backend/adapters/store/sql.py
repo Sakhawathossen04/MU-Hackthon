@@ -89,7 +89,10 @@ class SqlStore:
         if self._mem is not None:
             return self._mem
         c = sqlite3.connect(self._path, timeout=10, check_same_thread=False)
-        c.execute("PRAGMA journal_mode=WAL")
+        try:
+            c.execute("PRAGMA journal_mode=WAL")
+        except sqlite3.OperationalError:
+            pass
         c.execute("PRAGMA busy_timeout=10000")
         return c
 

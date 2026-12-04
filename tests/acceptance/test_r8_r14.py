@@ -40,6 +40,14 @@ def test_r8_latency_sli_reported(adv):
     assert lat["route"] and lat["threshold_ms"] and "fires" in lat
 
 
+def test_r8_queueing_on_latency_before_first_503(shared):
+    inc = shared.service.replay("advanced/variants/latency-queueing.json", "tester", "responder", reasoning="rules")
+    lat = inc["indicator"]["latency"]
+    q = lat.get("queueing_before_503")
+    assert q and q["detected"] is True
+    assert q["lead_minutes"] is not None and q["lead_minutes"] > 0
+
+
 def test_r8_exports_openslo_and_prometheus_rules(shared):
     from backend.app.slo_service import exports
     ex = exports(shared.service.cfg()["slo"])

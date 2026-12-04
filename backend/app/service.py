@@ -311,6 +311,8 @@ class IncidentService:
             a["signals"] = analysis["signals"]
             a["ai_status"] = ai
             a["injections"] = inv.ev.injections
+            from backend.domain.evidence import pipeline_faults
+            a["pipeline_faults"] = pipeline_faults(inv.ev, slo)
             a["query_load"] = {"queries": len(inv.ev.queries), "budget": inv.max_queries,
                                "by_tool": _count(q["tool"] for q in inv.ev.queries),
                                "statement": f"{len(inv.ev.queries)} telemetry queries for this analysis (budget {inv.max_queries})"}

@@ -195,3 +195,28 @@ def upstream_target(ev: EvidenceSet, flags: dict) -> Optional[str]:
     if slow:
         return max(slow, key=slow.get)
     return None
+
+
+def pipeline_faults(ev: EvidenceSet, slo: Optional[dict] = None) -> list:
+    """R7 telemetry-pipeline diagnostics: notice broken traceparent propagation, split tail
+    sampling, dropped exemplars, and scrape/Collector outages without double-counting."""
+    joins = trace_joins(ev)
+    faults = []
+    lost_tp = [o for o in joins["orphan_spans"] if "traceparent lost" in o.get("gap", "")]
+    if lost_tp:
+        faults.append({"fault": "broken_traceparent", "count": len(lost_tp), "evidence": [o["span"] for o in lost_tp[:10]],
+                       "detail": "CLIENT span(s) have no parent span: traceparent header was dropped upstream"})
+    split = [o for o in joins["orphan_spans"] if "split sampling" in o.get("gap", "")]
+    if split:
+        faults.append({"fault": "split_tail_sampler", "count": len(split), "evidence": [o["span"] for o in split[:10]],
+                       "detail": "span(s) reference a missing parent_span_id in the same trace (split tail sampler or partial drop)"})
+    if joins["failed_joins"]:
+        faults.append({"fault": "dropped_exemplars_or_traces", "count": len(joins["failed_joins"]),
+                       "evidence": [f["log"] for f in joins["failed_joins"][:10]],
+                       "detail": "log/exemplar trace_id(s) have no matching trace in the trace backend"})
+    no_data = (slo or {}).get("no_data_alerts") or []
+    if no_data:
+        faults.append({"fault": "collector_or_scrape_outage", "count": len(no_data),
+                       "evidence": [g.get("series") for g in no_data[:10] if g.get("series")],
+                       "detail": f"{len(no_data)} scrape/collector gap(s) detected; handled as no-data without double-counting"})
+    return faults
