@@ -128,13 +128,19 @@ def healthz():
     return {"status": "ok", "instance": get_container().instance, "version": VERSION}
 
 
+def _touch_serverless_heartbeat(c: Container) -> None:
+    if _serverless_inline_worker():
+        prev = c.store.kv_get("worker_heartbeat") or {}
+        c.store.kv_set("worker_heartbeat", {"worker": f"serverless-{c.instance}", "at": datetime.now(timezone.utc).isoformat(),
+                                            "processed": prev.get("processed", 0), "mode": "serverless-inline"})
+
+
 @app.get("/readyz")
 def readyz():
     c = get_container()
     store = c.store.health()
-    if store.get("ok") and _serverless_inline_worker() and not c.store.kv_get("worker_heartbeat"):
-        c.store.kv_set("worker_heartbeat", {"worker": f"serverless-{c.instance}", "at": datetime.now(timezone.utc).isoformat(),
-                                            "processed": 0, "mode": "serverless-inline"})
+    if store.get("ok"):
+        _touch_serverless_heartbeat(c)
     hb = c.store.kv_get("worker_heartbeat") if store.get("ok") else None
     hb_age = (datetime.now(timezone.utc) - datetime.fromisoformat(hb["at"])).total_seconds() if hb else None
     breaker = None
@@ -482,6 +488,7 @@ ALERTS = [
 @app.get("/alerts")
 def alerts():
     c = get_container()
+    _touch_serverless_heartbeat(c)
     p = platform_state()
     hb_age = p["worker"]["heartbeat_age_s"]
     firing = {"SLOBurnPage": p["max_open_burn"] >= 14.4,

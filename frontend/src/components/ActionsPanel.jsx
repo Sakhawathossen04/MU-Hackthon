@@ -207,6 +207,12 @@ export function VerificationPanel({ incident, refresh, toast }) {
             <div key={i} className={l.startsWith("+") && !l.startsWith("+++") ? "add" : l.startsWith("-") && !l.startsWith("---") ? "del" : ""}>{l || " "}</div>
           ))}</div>
           <div className="row wrap gap-s">{(pr.saga || []).map((s) => <Pill key={s.step} tone={s.status === "done" ? "green" : "red"}>{s.step}</Pill>)}</div>
+          {pr.ci && (
+            <div className="row wrap gap-s" style={{ marginTop: "0.5rem" }}>
+              <Pill tone={pr.ci.passed ? "green" : "red"}>CI: {pr.ci.passed ? "passed" : "failed"}</Pill>
+              {(pr.ci.checks || []).map((ck) => <Pill key={ck.check} tone={ck.ok ? "green" : "red"}>{ck.check}</Pill>)}
+            </div>
+          )}
         </Card>
       )}
       {others.length > 0 && (
@@ -224,6 +230,8 @@ export function VerificationPanel({ incident, refresh, toast }) {
           <>
             <div className="row wrap gap">
               <Pill tone={v.ok ? "green" : "red"}>{v.result.replaceAll("_", " ")}</Pill>
+              {v.cause_removed != null && <Pill tone={v.cause_removed ? "green" : "orange"}>Cause removed: {v.cause_removed ? "yes" : "no"}</Pill>}
+              {v.symptom_resolved != null && <Pill tone={v.symptom_resolved ? "green" : "red"}>Symptom resolved: {v.symptom_resolved ? "yes" : "no"}</Pill>}
               {v.action_type && <span className="small muted">after {v.action_type}</span>}
             </div>
             <p>{v.reason}</p>

@@ -118,6 +118,10 @@ export default function Platform({ toast }) {
           <ul className="plain-list">{(s.exclusions || []).map((e) => (
             <li key={e.id} className="small"><strong>{e.id}</strong>{e.enabled === false && <Pill tone="gray">disabled</Pill>} — {e.explain || e.description || ""}</li>
           ))}</ul>
+          <div className="action-bar">
+            <a className="btn sm" href="/slo/export?format=openslo" target="_blank" rel="noreferrer">Export OpenSLO YAML</a>
+            <a className="btn sm" href="/slo/export?format=prometheus" target="_blank" rel="noreferrer">Export Prometheus rules</a>
+          </div>
         </Card>
         <Card title="Calibration" subtitle={cal?.method} action={<Label kind="Real" />}>
           {cal && (

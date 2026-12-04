@@ -126,6 +126,10 @@ function Attribution({ incident, refresh, toast }) {
         <div className="note bad"><strong>{incident.injections.length} instruction-like text(s) found in telemetry and ignored</strong>
           {incident.injections.map((i, k) => <div key={k} className="small mono">{i.evidence_id || i.id}: {String(i.text || i.excerpt || "").slice(0, 140)}</div>)}</div>
       )}
+      {(a.pipeline_faults || []).length > 0 && (
+        <div className="note warn"><strong>Telemetry pipeline faults noticed (R7)</strong>
+          {a.pipeline_faults.map((f, k) => <div key={k} className="small"><span className="mono">{f.fault}</span> ({f.count}): {f.detail}</div>)}</div>
+      )}
       {canDecide && (incident.status === "NEEDS_REVIEW" || incident.status === "ATTRIBUTED" || incident.status === "AWAITING_APPROVAL") && (
         <div className="action-bar">
           {a.cause && <button className="btn primary" onClick={() => decide({ decision: "confirm" })}>Confirm cause</button>}
@@ -187,16 +191,32 @@ function Overview({ incident, services, refresh, toast }) {
           {ind.statement && <p className="small">{ind.statement}</p>}
           {ind.paths_agree && <p className="small muted">Request path vs metric path: {ind.paths_agree.statement}</p>}
           {i.latency_breach && <p className="small tone-text-orange">Latency SLI breached on {(i.latency_routes || []).join(", ")}.</p>}
+          {ind.latency?.queueing_before_503?.detected && <p className="small tone-text-orange">{ind.latency.queueing_before_503.statement}.</p>}
+          {(ind.merchants || []).filter((m) => m.breach).map((m) => (
+            <p key={m.merchant} className="small tone-text-red">Per-merchant SLI breach: {m.statement}</p>
+          ))}
+          {(ind.no_data_alerts || []).length > 0 && (
+            <p className="small muted">Scrape gap no-data alert: {ind.no_data_alerts.length} gap(s) detected (not counted as zero).</p>
+          )}
         </Card>
         <Card title="Burn-rate ladder" subtitle={`Two-window alerting; missing history: ${(ind.missing_history || "measured").replaceAll("_", " ")}`}>
           <Ladder ladder={ind.ladder} projection={ind.projection} />
+          {ind.single_window && (
+            <p className="small muted">Single-window comparison ({ind.single_window.window}): <span className="mono">{fmtBurn(ind.single_window.burn)}</span> — {ind.single_window.note}.</p>
+          )}
           {ind.ladder_alternative?.statement && <p className="small muted">{ind.ladder_alternative.statement}.</p>}
         </Card>
         {(i.exclusions || []).length > 0 && (
-          <Card title="Exclusions applied" subtitle="Each rule is shown with what it removed">
+          <Card title="Exclusions applied" subtitle="Each rule shows removed count and the indicator recomputed without it">
             <ul className="plain-list">{i.exclusions.map((e) => (
-              <li key={e.id} className="row between gap"><span><strong>{e.id}</strong> <span className="small muted">{e.explain}</span></span>
-                <span className="mono small">{e.enabled === false ? "disabled" : `−${fmtNum(e.removed)}`}</span></li>
+              <li key={e.id} className="row between gap">
+                <span><strong>{e.id}</strong> <span className="small muted">{e.explain}</span>
+                  {e.enabled !== false && e.error_rate_without_rule != null && (
+                    <div className="small muted">Without this rule: <span className="mono">{fmtPct(e.error_rate_without_rule)}</span> error rate ({fmtBurn(e.burn_without_rule)} burn)</div>
+                  )}
+                </span>
+                <span className="mono small">{e.enabled === false ? "disabled" : `−${fmtNum(e.removed)}`}</span>
+              </li>
             ))}</ul>
           </Card>
         )}
