@@ -73,7 +73,7 @@ When the integration tests run against PostgreSQL, use a database the live stack
 | 5 | R11: push the saga's branch to a sandbox remote with CI; record the sync from the controller | M3 | PR with CI status; `sync_confirmed` from a real controller |
 | 6 | 14A rollback through the R5 path (revert PR on the platform's own deployment manifest) | M3 | Same code path as R5 |
 | 7 | J: use the 72 h series to find the peak at which the old limit binds | M4 | J attributed to the old cut; recent commit ruled out |
-| 8 | 14B latency: measure `/incidents` p50/p95/p99 at a stated concurrency and duration | M1 | Table in TEST_EVIDENCE with the method |
+| 8 | ~~14B latency~~ — done: `scripts/drills/latency_report.py`, see TEST_EVIDENCE §10 | M1 | Done |
 | 9 | Rehearse the 3-minute demo; prepare Q&A on the ADRs | All | Under 3 minutes |
 
 ## Open questions for the team

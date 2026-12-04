@@ -39,6 +39,7 @@ Status uses the [requirement-matrix vocabulary](REQUIREMENT_MATRIX.md). The test
 | 22 | Docker compose topology | M1 | 18, 21 | `docker compose config` passes; image builds | Config passes; build blocked (no DNS in the build sandbox) | BLOCKED |
 | 23 | Web UI: incidents, dependency graph, evidence timeline, agent trajectory, approvals, platform, settings | M2 | API | Responsive, light and dark, keyboard accessible; full approve → verify → close flow | Browser E2E run recorded (TEST_EVIDENCE §8) | VERIFIED |
 | 24 | Docs: ADRs, C4, matrix, evidence, handover | M1 | all | Five ADRs (GitOps, guardrails); C4 context + container | Present in `docs/` | VERIFIED (review by the team) |
+| 25 | 14B latency report: route, percentile, concurrency, duration, method | M1 | 17 | Measured table in TEST_EVIDENCE | p50 27.93 ms / p95 65.28 ms / p99 80.98 ms at concurrency 20 | VERIFIED |
 
 ## Next (proposed)
 
@@ -50,5 +51,4 @@ Status uses the [requirement-matrix vocabulary](REQUIREMENT_MATRIX.md). The test
 | N4 | R11: push the revert branch to a test remote and run CI; confirm sync from the GitOps controller | M3 | 11 | PR in a sandbox repo with CI green; sync event recorded |
 | N5 | Rollback through the platform's own R5 path (revert PR on the platform's deployment repo) | M3 | N4 | Same code path as R5 |
 | N6 | J: attribute by mechanism when the old limit binds at peak (needs a peak window in the fixture, or reading the 72 h series) | M4 | 8 | J attributed to the 3-hours-ago cut; recent commit ruled out |
-| N7 | 14B latency report: route, percentile, concurrency, duration, method | M1 | 17 | Measured table in TEST_EVIDENCE |
 | N8 | Presentation and demo rehearsal (3 min + 2 min Q&A) | M2 + all | 23 | Demo script in the README runs end to end within 3 min |

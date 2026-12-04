@@ -14,7 +14,6 @@ chabagan_http_requests_total), to show its polling of itself is not amplifying l
 import argparse
 import http.client
 import json
-import statistics
 import threading
 import time
 import urllib.parse

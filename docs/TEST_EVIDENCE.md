@@ -304,7 +304,46 @@ The mobile viewport has no horizontal page scroll. The dependency graph scrolls 
 
 Sources: `test_telemetry_failover_and_read_only`, `test_telemetry_drill_endpoint`, `test_live_adapters.py`.
 
-## 10. Not run (proposed), with reasons
+## 10. 14B: latency report (measured)
+
+No load-test binary (`hey`/`wrk`/`ab`) is installed in this environment, so `scripts/drills/latency_report.py` is a small, dependency-free HTTP/1.1 client (stdlib `http.client`, one persistent connection per worker thread, closed-loop: each thread issues its next request only after the previous one completes). It states its own method in its output.
+
+### Steps
+
+```bash
+python3 scripts/drills/latency_report.py --url http://127.0.0.1:8080 --route /incidents --concurrency 20 --duration 15
+```
+
+Run against the two-instance stack (api-1, api-2) behind nginx, with the worker running and one open incident (so `/incidents` returns a non-trivial list). The script also sums `chabagan_http_requests_total` from **each API instance directly** (not through nginx), because a single `/metrics` call through the load balancer only reflects whichever instance happens to answer it — querying the balanced URL would have undercounted by roughly half.
+
+### Expected
+
+A measured p50/p95/p99 in milliseconds, the route, method, concurrency and duration, and a check that the platform's own request count during the run matches what the client actually sent (bounded amplification, 14C).
+
+### Observed (2026-12-04)
+
+| Field | Value |
+|---|---|
+| Route | `GET /incidents` |
+| Method | `scripts/drills/latency_report.py`: stdlib `http.client`, closed-loop per worker thread |
+| Concurrency | 20 |
+| Duration | 15.02 s |
+| Requests | 10,047 |
+| Errors | 0 |
+| Throughput | 669.1 req/s |
+| p50 | 27.93 ms |
+| p95 | 65.28 ms |
+| p99 | 80.98 ms |
+| max | 150.62 ms |
+| Platform's own request count during the run | 10,049 (client sent 10,047 plus the 2 `/metrics` calls that measured it — matches exactly) |
+
+**Result: as expected.** The platform's own count matches the client's, so its request handling is not amplifying load on itself.
+
+### Limitation
+
+This measures the API's own `/incidents` list endpoint on an otherwise idle stack, not a telemetry backend under load. It has not been run against the live Prometheus/Loki/Tempo path (not available in this environment) or at a stated production-like concurrency.
+
+## 11. Not run (proposed), with reasons
 
 | Item | Reason |
 |---|---|
@@ -312,4 +351,3 @@ Sources: `test_telemetry_failover_and_read_only`, `test_telemetry_drill_endpoint
 | R7 injected pipeline faults (broken traceparent, split tail sampler, dropped exemplars, 90 s Collector outage) | Depend on the item above |
 | Real Gemini | No API key in the environment. Only the fake-server contract was exercised |
 | Docker image build | **BLOCKED**: apt inside `docker build` cannot resolve DNS here. `docker compose config` passes |
-| Latency report (14B) | No load test was run, so no latency figure is claimed |

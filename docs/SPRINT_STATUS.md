@@ -42,7 +42,7 @@
 | R16 Guardrails | VERIFIED | Q and R |
 | R17 Two instances + LB | VERIFIED | Kill drill |
 | 14A | PARTIAL | Everything except "rollback via the R5 path" |
-| 14B | PARTIAL | Dashboard and alerts verified; no latency report |
+| 14B | VERIFIED | Dashboard, alerts and a measured latency report (p50/p95/p99, method, concurrency, duration) |
 | 14C | VERIFIED | Failover, read-only, fail-closed, bounded queries |
 | 14D | VERIFIED | Evidence doc, lint, pinned dependencies, history-asserting tests |
 | Docker image build | BLOCKED | No DNS inside `docker build` in the sandbox |

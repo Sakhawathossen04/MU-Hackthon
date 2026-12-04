@@ -23,7 +23,7 @@ Last verified run: **2026-12-04**.
 |---|---|---|---|---|---|
 | R1–R6 (minimum complete build) | 6 | – | – | – | – |
 | R7–R17 | R8, R9, R10, R12, R14, R15, R16, R17 | R7, R11, R13 | live backends (R7/R9 live path), Gemini live, OTLP export | Docker image build | – |
-| 14A–14D | 14C, 14D | 14A (rollback via the script, not the R5 path), 14B (no latency report) | – | – | – |
+| 14A–14D | 14C, 14D, 14B latency | 14A (rollback via the script, not the R5 path) | – | – | – |
 | Scenarios A–R | A–I, K–R | J | – | – | – |
 
 ## R1–R6: minimum complete build
@@ -64,7 +64,7 @@ Last verified run: **2026-12-04**.
 | 14A rolling release and rollback | **PARTIAL** | 1.0.0 → 1.0.1 → 1.0.0 with 0 failed probes. The rollback uses `rolling_release.sh`, **not** the platform's R5 remediation path |
 | 14B live dashboard (per-service rate, error rate, burn windows, budget, exclusions; worker, queue, action counts; own request rate) | **VERIFIED** | Platform and Incidents pages, `/dashboard` |
 | 14B three alerts with condition, window, recovery, and firing/clearing evidence | **VERIFIED** | `/alerts` with log. SLOBurnPage fires on A; WorkerStalled fired and cleared in the drill |
-| 14B latency report with method | **MISSING** | No latency target is claimed. The histogram exists in `/metrics` |
+| 14B latency report with method | **VERIFIED** | `GET /incidents`, stdlib HTTP client (closed-loop, stated in the report), concurrency 20, 15.02 s: p50 27.93 ms / p95 65.28 ms / p99 80.98 ms, 10,047 requests, 0 errors (TEST_EVIDENCE §10) |
 | 14C two telemetry paths with automatic failover | **VERIFIED** | `test_telemetry_failover_and_read_only`, `test_unreachable_live_primary_fails_over_to_secondary`, UI drill. Path independence is simulated in the demo (both read the same document) |
 | 14C fail-closed on the state store; labelled read-only mode | **VERIFIED** | Store-down drill gave 503 `STATE_STORE_UNAVAILABLE`; `mode: read_only` |
 | 14C bounded amplification | **VERIFIED** | Query budget per analysis; the count is shown |
