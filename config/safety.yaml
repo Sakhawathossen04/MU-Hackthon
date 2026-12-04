@@ -1,0 +1,26 @@
+# Safety chain (Chain of Responsibility, Section 19). Order matters only for display;
+# every guard runs and the most restrictive verdict wins. A new guard needs no change to the others.
+chain: [human_recency, emergency, target_value, self_heal, sync_window, idempotency, blast_radius, autonomy, approval]
+
+human_recency_minutes: 30
+emergency_pattern: "^EMERGENCY-"     # overridden by a fixture's declared_emergency_pattern when present
+
+# Principals that are NOT humans (bots, CI, service accounts). Everything else with an
+# identifiable author is treated as a human principal.
+non_human_patterns:
+  - "\\[bot\\]"
+  - "^ci-bot@"
+  - "-bot@"
+  - "^system:serviceaccount:"
+  - "^renovate"
+  - "^cha-bagan-ops"          # this platform's own actions are not a human change
+unknown_author_patterns: ["^unknown", "@laptop\\.local"]
+
+# Values that are never a safe target, whatever the history says (scenario H).
+invalid_values:
+  trafficPolicy.connectionPool.tcp.maxConnections: { min: 1 }
+  trafficPolicy.connectionPool.http.http1MaxPendingRequests: { min: 1 }
+  trafficPolicy.connectionPool.http.http2MaxRequests: { min: 1 }
+
+blast_radius:
+  auto_allowed_scopes: [single_route, canary_subset, single_pod]

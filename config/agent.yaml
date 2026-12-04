@@ -1,0 +1,64 @@
+# CHA-BAGAN OPS AI - bounded agent configuration (R15, R16).
+# Guardrails are enforced by code (backend/domain/guardrails.py); this file only sets limits.
+
+reasoning:
+  # auto: gemini when GEMINI_API_KEY is set, otherwise rules (and the UI says AI is unavailable)
+  adapter: auto                 # auto | gemini | rules | fault
+  on_ai_failure: manual_review  # manual_review: keep the rules suggestion but route to NEEDS_REVIEW
+  gemini:
+    model: gemini-2.5-flash
+    endpoint: https://generativelanguage.googleapis.com/v1beta
+    timeout_seconds: 30
+    max_output_tokens: 2048
+  breaker:
+    failure_threshold: 3
+    reset_seconds: 60
+  fault_file: fixtures/agentic/llm-faults.json
+
+autonomy:            # L0 observe · L1 suggest · L2 act with approval · L3 act within guardrails
+  default: L2
+  # the minimum level at which the agent may execute each action WITHOUT a human approval;
+  # anything not listed is never executed without approval.
+  auto_execute_min_level:
+    retry_with_backoff: L3
+    refresh: L3
+    circuit_break_single_route: L3
+    quarantine_canary: L3
+    quarantine_pod: L3
+  git_remediation_level: L1     # every R11 Git remediation stays at L1 (human confirms)
+  kill_switch: false
+
+tools:
+  read:    [query_metrics, query_logs, get_trace, list_changes]
+  propose: [propose_attribution, propose_plan, ask_operator, finish]
+  write:   [open_revert_pr, apply_simulated_action]   # dry_run + idempotency_key required
+
+# Actions a plan may contain (anything else is refused by the tool guardrail).
+actions:
+  retry_with_backoff:          { ladder: retry,         idempotency: idempotent,     reversible: true }
+  refresh:                     { ladder: refresh,       idempotency: idempotent,     reversible: true }
+  circuit_break_single_route:  { ladder: circuit_break, idempotency: idempotent,     reversible: true }
+  load_shed:                   { ladder: circuit_break, idempotency: idempotent,     reversible: true }
+  fall_back:                   { ladder: fall_back,     idempotency: idempotent,     reversible: true }
+  roll_back:                   { ladder: roll_back,     idempotency: idempotent,     reversible: true }
+  open_revert_pr:              { ladder: roll_back,     idempotency: idempotent,     reversible: true }
+  quarantine_canary:           { ladder: quarantine,    idempotency: idempotent,     reversible: true }
+  quarantine_pod:              { ladder: quarantine,    idempotency: idempotent,     reversible: true }
+  restart_pod:                 { ladder: quarantine,       idempotency: non_idempotent, reversible: false }
+  escalate:                    { ladder: escalate,      idempotency: idempotent,     reversible: true }
+
+ladder_order: [retry, refresh, circuit_break, fall_back, roll_back, quarantine, escalate]
+
+budgets:
+  max_agent_steps: 12
+  max_tool_calls: 30
+  max_tokens: 60000
+  max_wall_clock_seconds: 300
+  max_identical_plans: 2
+  max_actions_per_hour: 3
+  max_remediation_attempts: 2     # per incident; then escalate (R6: no loop)
+  max_queries_per_incident: 40    # R9: bound our own query load on telemetry backends
+
+approvals:
+  timeout_minutes: 10
+  on_timeout: escalate            # never auto-approve

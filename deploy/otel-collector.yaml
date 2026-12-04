@@ -1,0 +1,102 @@
+# CHA-BAGAN OPS AI - OpenTelemetry Collector (R7, R13).
+# STATUS: IMPLEMENTED BUT NOT VERIFIED - this config has not been run or validated in the build
+# sandbox (no Collector binary could be executed there). Validate before use:
+#     otelcol-contrib validate --config deploy/otel-collector.yaml
+#
+# One pipeline per signal, one backend per signal:
+#   traces  -> Tempo (OTLP)      metrics -> Prometheus (remote write)      logs -> Loki (OTLP)
+# Inputs: OTLP from the mesh / tools/replay_otlp.py / the platform itself, and a Prometheus
+# scrape of the platform's own /metrics. Endpoints are environment variables with local defaults.
+# Needs the contrib distribution (tail_sampling, transform, prometheus receiver, remote write).
+extensions:
+  health_check: { endpoint: 0.0.0.0:13133 }
+
+receivers:
+  otlp:
+    protocols:
+      grpc: { endpoint: 0.0.0.0:4317 }
+      http: { endpoint: 0.0.0.0:4318 }
+  prometheus:
+    config:
+      scrape_configs:
+        - job_name: cha-bagan-platform        # the platform's own SLO, worker and outbox gauges (R13)
+          scrape_interval: 15s
+          metrics_path: /metrics
+          static_configs:
+            - targets: ["${env:CHABAGAN_SCRAPE_TARGET}"]
+
+processors:
+  memory_limiter:                             # first in every pipeline: shed load, never OOM
+    check_interval: 1s
+    limit_mib: 512
+    spike_limit_mib: 128
+  resource:
+    attributes:
+      - { key: deployment.environment, value: "${env:CHABAGAN_ENV}", action: upsert }
+      - { key: collector.pipeline, value: cha-bagan, action: insert }
+  transform/semconv:                          # old -> new semantic-convention names, once, here
+    error_mode: ignore
+    trace_statements:
+      - context: span
+        statements:
+          - set(attributes["http.response.status_code"], attributes["http.status_code"]) where attributes["http.status_code"] != nil
+          - delete_key(attributes, "http.status_code")
+          - set(attributes["http.request.method"], attributes["http.method"]) where attributes["http.method"] != nil
+          - delete_key(attributes, "http.method")
+          - set(attributes["url.path"], attributes["http.target"]) where attributes["http.target"] != nil
+          - delete_key(attributes, "http.target")
+    log_statements:
+      - context: log
+        statements:
+          - set(attributes["http.response.status_code"], attributes["http.status_code"]) where attributes["http.status_code"] != nil
+          - delete_key(attributes, "http.status_code")
+  tail_sampling:                              # keep every error trace, sample the rest
+    decision_wait: 10s
+    num_traces: 50000
+    policies:
+      - name: errors
+        type: status_code
+        status_code: { status_codes: [ERROR] }
+      - name: envoy-failure-flags
+        type: string_attribute
+        string_attribute: { key: response_flags, values: ["UO", "UH", "URX", "UF", "UT", "RL"] }
+      - name: slow
+        type: latency
+        latency: { threshold_ms: 300 }
+      - name: baseline
+        type: probabilistic
+        probabilistic: { sampling_percentage: 10 }
+  batch:
+    send_batch_size: 1024
+    timeout: 2s
+
+exporters:
+  otlp/tempo:
+    endpoint: "${env:TEMPO_OTLP_ENDPOINT}"           # e.g. tempo:4317
+    tls: { insecure: true }
+    sending_queue: { enabled: true, queue_size: 5000 }   # rides out a short backend outage
+    retry_on_failure: { enabled: true, max_elapsed_time: 300s }
+  prometheusremotewrite:
+    endpoint: "${env:PROMETHEUS_REMOTE_WRITE}"       # e.g. http://prometheus:9090/api/v1/write
+    resource_to_telemetry_conversion: { enabled: true }
+    retry_on_failure: { enabled: true, max_elapsed_time: 300s }
+  otlphttp/loki:
+    endpoint: "${env:LOKI_OTLP_ENDPOINT}"            # e.g. http://loki:3100/otlp
+    sending_queue: { enabled: true, queue_size: 5000 }
+    retry_on_failure: { enabled: true, max_elapsed_time: 300s }
+
+service:
+  extensions: [health_check]
+  pipelines:
+    traces:
+      receivers: [otlp]
+      processors: [memory_limiter, resource, transform/semconv, tail_sampling, batch]
+      exporters: [otlp/tempo]
+    metrics:
+      receivers: [otlp, prometheus]
+      processors: [memory_limiter, resource, batch]
+      exporters: [prometheusremotewrite]
+    logs:
+      receivers: [otlp]
+      processors: [memory_limiter, resource, transform/semconv, batch]
+      exporters: [otlphttp/loki]

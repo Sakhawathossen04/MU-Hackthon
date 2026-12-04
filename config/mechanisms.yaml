@@ -1,0 +1,84 @@
+# Mesh failure-mode knowledge (Appendix B + Section 17 errata 2, 3, 7, 8).
+# Used by the deterministic rules adapter and given to the LLM as reference.
+response_flags:
+  UO:  { mode: overflow,            meaning: "upstream overflow: circuit breaker (pool / pending / active request limit)" }
+  UH:  { mode: no_healthy_upstream, meaning: "no healthy upstream host (outlier ejection or no ready endpoints)" }
+  UT:  { mode: deadline_exceeded,   meaning: "upstream request timeout (504)" }
+  UC:  { mode: connection_termination, meaning: "upstream connection termination" }
+  URX: { mode: retry_exhausted,     meaning: "retry limit / attempts exhausted" }
+  RL:  { mode: rate_limited,        meaning: "local rate limiter shed the request (429)" }
+  "-": { mode: upstream_error,      meaning: "the upstream itself returned the error" }
+
+# log text -> response flag, for unstructured proxy logs (the rules adapter; the LLM does this semantically)
+log_patterns:
+  - { pattern: "reset reason: overflow",        flag: UO }
+  - { pattern: "no healthy upstream",           flag: UH }
+  - { pattern: "upstream request timeout",      flag: UT }
+  - { pattern: "connection termination",        flag: UC }
+  - { pattern: "retry exhausted",               flag: URX }
+  - { pattern: "local_rate_limited",            flag: RL }
+  - { pattern: "upstream returned 503",         flag: "-" }
+  - { pattern: "CrashLoopBackOff",              flag: POD_CRASH }
+  - { pattern: "db pool exhausted",             flag: DEPENDENCY_SATURATION }
+  - { pattern: "invalid pool configuration",    flag: INVALID_CONFIG }
+
+# mechanism -> the configuration fields that can produce it, in reporting order.
+mechanisms:
+  pool_overflow:
+    explain: "client-side circuit breaker in the caller's sidecar: connection pool / pending queue overflow (503 UO)"
+    direct_signal: envoy_cluster_upstream_rq_pending_overflow
+    early_signal: envoy_cluster_upstream_cx_overflow
+    fields:
+      - trafficPolicy.connectionPool.tcp.maxConnections
+      - trafficPolicy.connectionPool.http.http1MaxPendingRequests
+    direct_fields: [trafficPolicy.connectionPool.http.http1MaxPendingRequests]
+  pool_queueing:
+    explain: "maxConnections binds: requests queue in the caller's sidecar (upstream_cx_overflow rises, no 503 yet); only latency burns"
+    direct_signal: envoy_cluster_upstream_cx_overflow
+    fields: [trafficPolicy.connectionPool.tcp.maxConnections]
+    direct_fields: [trafficPolicy.connectionPool.tcp.maxConnections]
+  active_request_overflow:
+    explain: "HTTP/2 active-request limit (503 UO with upstream_rq_active_overflow)"
+    direct_signal: envoy_cluster_upstream_rq_active_overflow
+    fields: [trafficPolicy.connectionPool.http.http2MaxRequests]
+    direct_fields: [trafficPolicy.connectionPool.http.http2MaxRequests]
+  outlier_ejection:
+    explain: "the caller's outlier detection ejected upstream hosts (503 UH when all are ejected, latency when some are)"
+    direct_signal: envoy_cluster_outlier_detection_ejections_active
+    fields: [trafficPolicy.outlierDetection.]
+    direct_fields: [trafficPolicy.outlierDetection.]
+  rate_limited:
+    explain: "the mesh's local rate limiter shed requests (429 RL); not an application failure"
+    direct_signal: envoy_http_local_rate_limited
+    fields: [token_bucket.]
+    direct_fields: [token_bucket.]
+  canary_failure:
+    explain: "the canary subset is failing; the stable path is healthy"
+    fields: [subsets]
+    direct_fields: [subsets]
+  retry_amplification:
+    explain: "retries multiply attempts on a genuinely failing upstream (URX); the retry policy amplifies, it does not cause"
+    fields: [retries.]
+    direct_fields: []
+  upstream_error:
+    explain: "the upstream itself returns 5xx at both reporters; the mesh configuration is exonerated"
+    fields: []
+    direct_fields: []
+  pod_crash:
+    explain: "a single replica is crash-looping; the other replicas serve"
+    fields: []
+    direct_fields: []
+  invalid_config:
+    explain: "the live configuration value is invalid and the upstream cannot serve"
+    fields:
+      - trafficPolicy.connectionPool.tcp.maxConnections
+    direct_fields: [trafficPolicy.connectionPool.tcp.maxConnections]
+  latency_degradation:
+    explain: "some upstream hosts are slow; probes stay green; only latency SLIs burn"
+    fields: []
+    direct_fields: []
+
+# fields that never produce a given mechanism (used to rule out red herrings)
+unrelated_effects:
+  http[0].timeout: "a route timeout produces 504 UT, not 503 UO"
+  images[envoy].newTag: "a proxy image bump does not change limits"

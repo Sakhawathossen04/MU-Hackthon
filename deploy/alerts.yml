@@ -1,0 +1,31 @@
+# The three 14B alerts (plus a dead-man's switch) as Prometheus rules over the platform's own
+# /metrics, scraped by the Collector and remote-written to Prometheus. The API also evaluates the
+# same conditions itself at GET /alerts (VERIFIED locally); these rule files are NOT verified.
+groups:
+  - name: cha-bagan-platform
+    rules:
+      - alert: SLOBurnPage
+        expr: chabagan_open_incident_max_burn_rate >= 14.4
+        for: 1m
+        labels: { severity: page }
+        annotations:
+          summary: "An open incident burns the error budget at >= 14.4x (tier 1, 1h/5m)"
+          recovery: "burn < 14.4x on the short window, or the incident is resolved"
+      - alert: WorkerStalled
+        expr: chabagan_worker_heartbeat_age_seconds > 60 or chabagan_worker_heartbeat_age_seconds < 0 or chabagan_outbox_oldest_pending_age_seconds > 120
+        for: 30s
+        labels: { severity: page }
+        annotations:
+          summary: "Worker heartbeat older than 60 s (or never seen) or oldest queued action older than 120 s"
+          recovery: "heartbeat fresh and queue age < 120 s"
+      - alert: ControllerRevertedPlatformAction
+        expr: chabagan_controller_reverts_last_hour > 0
+        labels: { severity: ticket }
+        annotations:
+          summary: "A self-healing GitOps controller reverted a platform action in the last hour"
+          recovery: "no controller revert for 1 h"
+      - alert: DeadMansSwitch
+        expr: vector(1)
+        labels: { severity: none }
+        annotations:
+          summary: "Always firing while the alert pipeline works; its absence is the alert"
