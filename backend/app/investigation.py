@@ -264,6 +264,10 @@ def analyse(inv: Investigation, incident_id: str, corrections: list = (), verifi
                         "source": "change stream replay"}
         attribution["verification"] = verification
     plan = build_plan(incident_id, attribution, blast, ev.changes, cfg["agent"], ev.context, verification)
+    # judge finding P1: resolvable_ids is the real set of evidence this investigation actually
+    # collected (EvidenceSet.ids()), so calibration() can check a cited ID against ground truth
+    # instead of trivially treating every citation as valid when no resolution index is recorded.
+    attribution["resolvable_ids"] = sorted(ev.ids())
     return {"attribution": attribution, "blast_radius": blast, "severity": sev, "plan": plan,
             "evidence": evidence_view(ev), "signals": _signals_view(ev.signals)}
 

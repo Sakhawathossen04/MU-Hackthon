@@ -140,20 +140,42 @@ def _json_field(message: str, key: str) -> Optional[str]:
 
 
 def trace_joins(ev: EvidenceSet) -> dict:
-    """Join logs to spans by trace_id; find orphan CLIENT spans and CLIENT failures with no
-    SERVER span on the callee (the request never reached it: evidence of a client-side breaker)."""
+    """Join logs to spans by trace_id and x-request-id, join metric exemplars to spans, find
+    orphan CLIENT spans and CLIENT failures with no SERVER span on the callee (the request never
+    reached it: evidence of a client-side breaker). Every failed join is reported as a gap."""
     by_trace: dict = {}
+    by_req_id: dict = {}
     for s in ev.spans:
         by_trace.setdefault(s.trace_id, []).append(s)
+        rid = (s.attributes or {}).get("x-request-id")
+        if rid:
+            by_req_id.setdefault(str(rid), []).append(s)
     joined, failed = [], []
+    req_joined, req_failed = [], []
     for l in ev.logs:
-        if not l.trace_id:
+        if l.trace_id:
+            if l.trace_id in by_trace:
+                joined.append({"log": l.id, "trace_id": l.trace_id, "spans": [s.id for s in by_trace[l.trace_id]]})
+            else:
+                failed.append({"log": l.id, "trace_id": l.trace_id,
+                               "gap": "trace not found (sampled out, dropped by the Collector, or never exported)"})
+        rid = (l.attributes or {}).get("x-request-id")
+        if rid:
+            if str(rid) in by_req_id:
+                req_joined.append({"log": l.id, "x_request_id": str(rid), "spans": [s.id for s in by_req_id[str(rid)]]})
+            else:
+                req_failed.append({"log": l.id, "x_request_id": str(rid),
+                                   "gap": "x-request-id not found on any span (dropped header or unsampled trace)"})
+    ex_joined, ex_failed = [], []
+    for m in ev.metrics:
+        ex_tid = (m.labels or {}).get("exemplar_trace_id") or (m.labels or {}).get("trace_id")
+        if not ex_tid:
             continue
-        if l.trace_id in by_trace:
-            joined.append({"log": l.id, "trace_id": l.trace_id, "spans": [s.id for s in by_trace[l.trace_id]]})
+        if ex_tid in by_trace:
+            ex_joined.append({"metric": m.id, "trace_id": ex_tid, "spans": [s.id for s in by_trace[ex_tid]]})
         else:
-            failed.append({"log": l.id, "trace_id": l.trace_id,
-                           "gap": "trace not found (sampled out, dropped by the Collector, or never exported)"})
+            ex_failed.append({"metric": m.id, "trace_id": ex_tid,
+                              "gap": "metric exemplar trace_id not found in trace backend (dropped exemplar or tail-sampled out)"})
     orphans, never_reached = [], []
     for tid, spans in by_trace.items():
         ids = {s.span_id for s in spans}
@@ -169,7 +191,10 @@ def trace_joins(ev: EvidenceSet) -> dict:
                     never_reached.append({"span": s.id, "callee": callee, "trace_id": tid,
                                           "reading": f"no {callee} SERVER span under this failed CLIENT span: the request "
                                                      f"was rejected by the caller's sidecar before it reached {callee}"})
-    return {"log_trace_joins": joined, "failed_joins": failed, "orphan_spans": orphans, "never_reached_callee": never_reached}
+    return {"log_trace_joins": joined, "failed_joins": failed,
+            "request_id_joins": req_joined, "failed_request_id_joins": req_failed,
+            "exemplar_joins": ex_joined, "failed_exemplar_joins": ex_failed,
+            "orphan_spans": orphans, "never_reached_callee": never_reached}
 
 
 def upstream_target(ev: EvidenceSet, flags: dict) -> Optional[str]:
@@ -210,9 +235,10 @@ def pipeline_faults(ev: EvidenceSet, slo: Optional[dict] = None) -> list:
     if split:
         faults.append({"fault": "split_tail_sampler", "count": len(split), "evidence": [o["span"] for o in split[:10]],
                        "detail": "span(s) reference a missing parent_span_id in the same trace (split tail sampler or partial drop)"})
-    if joins["failed_joins"]:
-        faults.append({"fault": "dropped_exemplars_or_traces", "count": len(joins["failed_joins"]),
-                       "evidence": [f["log"] for f in joins["failed_joins"][:10]],
+    dropped_ex = joins["failed_joins"] + joins.get("failed_exemplar_joins", [])
+    if dropped_ex:
+        faults.append({"fault": "dropped_exemplars_or_traces", "count": len(dropped_ex),
+                       "evidence": [f.get("log") or f.get("metric") for f in dropped_ex[:10]],
                        "detail": "log/exemplar trace_id(s) have no matching trace in the trace backend"})
     no_data = (slo or {}).get("no_data_alerts") or []
     if no_data:

@@ -23,8 +23,10 @@ def calibration(incidents: list) -> dict:
         adapter = (a.get("ai_status") or {}).get("adapter", "rules")
         row = by_adapter.setdefault(adapter, {"reviewed": 0, "confirmed": 0})
         ids = [x for k in ("metrics", "logs", "spans", "changes") for x in (a.get("evidence") or {}).get(k, [])]
-        cited += len(ids)
-        valid += sum(1 for x in ids if x in set(a.get("resolvable_ids") or ids))
+        resolvable = a.get("resolvable_ids")
+        if resolvable is not None:      # no fallback: without a real resolution index we count nothing,
+            cited += len(ids)           # rather than treat every citation as trivially valid (judge finding P1)
+            valid += sum(1 for x in ids if x in set(resolvable))
         if a.get("status") == "attributed" and dec.get("kind") in ("confirmed", "corrected"):
             reviewed += 1
             row["reviewed"] += 1

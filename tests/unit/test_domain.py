@@ -163,3 +163,57 @@ def test_r7_pipeline_faults_detect_all_four_conditions():
     )
     faults = {f["fault"] for f in pipeline_faults(ev, {"no_data_alerts": [{"series": "M1", "minutes": 2}]})}
     assert faults == {"broken_traceparent", "split_tail_sampler", "dropped_exemplars_or_traces", "collector_or_scrape_outage"}
+
+
+def test_calibration_evidence_path_validity_checks_real_resolvability():
+    """Judge finding P1: without resolvable_ids, every cited evidence ID used to count as "valid" by
+    construction (the fallback compared the list to itself). It must now check against the real set
+    of evidence the investigation actually collected, and skip incidents with no resolution index."""
+    from backend.domain.learning import calibration
+
+    attributed_good = {"attribution": {"status": "attributed", "evidence": {"metrics": ["M1"], "logs": ["L1"], "spans": [], "changes": []},
+                                       "resolvable_ids": ["M1", "L1", "S1"]},
+                       "decision": {"kind": "confirmed"}}
+    attributed_bad = {"attribution": {"status": "attributed", "evidence": {"metrics": ["M-FABRICATED"], "logs": [], "spans": [], "changes": []},
+                                      "resolvable_ids": ["M1"]},
+                      "decision": {"kind": "confirmed"}}
+    no_index = {"attribution": {"status": "attributed", "evidence": {"metrics": ["M9"], "logs": [], "spans": [], "changes": []}},
+                "decision": {"kind": "confirmed"}}
+
+    only_good = calibration([attributed_good])
+    assert only_good["evidence_path_validity"] == 1.0
+
+    mixed = calibration([attributed_good, attributed_bad])
+    assert mixed["evidence_cited"] == 3                                # 2 real citations + 1 fabricated one
+    assert mixed["evidence_path_validity"] == pytest.approx(2 / 3)
+
+    with_no_index = calibration([attributed_good, no_index])
+    assert with_no_index["evidence_cited"] == 2                        # the no-index incident contributes nothing
+    assert with_no_index["evidence_path_validity"] == 1.0
+
+
+def test_r9_request_id_and_exemplar_joins_and_gaps():
+    from datetime import datetime, timezone
+
+    from backend.domain.evidence import EvidenceSet, trace_joins
+    from backend.domain.model import LogLine, MetricSample, Span
+    now = datetime.now(timezone.utc)
+    ev = EvidenceSet(
+        metrics=[
+            MetricSample(id="M1", name="http_requests_total", labels={"exemplar_trace_id": "t1"}, window_start=now, window_end=now, value=10),
+            MetricSample(id="M2", name="http_requests_total", labels={"exemplar_trace_id": "t-dropped"}, window_start=now, window_end=now, value=5),
+        ],
+        logs=[
+            LogLine(id="L1", ts=now, service="payments-api", level="error", message="503", trace_id=None, attributes={"x-request-id": "req-1"}),
+            LogLine(id="L2", ts=now, service="payments-api", level="error", message="503", trace_id=None, attributes={"x-request-id": "req-missing"}),
+        ],
+        spans=[
+            Span(id="S1", trace_id="t1", span_id="sp1", parent_span_id=None, service="payments-api", span_kind="SERVER",
+                 status_code="ERROR", attributes={"x-request-id": "req-1"}, duration_ms=10),
+        ],
+    )
+    j = trace_joins(ev)
+    assert len(j["request_id_joins"]) == 1 and j["request_id_joins"][0]["x_request_id"] == "req-1"
+    assert len(j["failed_request_id_joins"]) == 1 and j["failed_request_id_joins"][0]["x_request_id"] == "req-missing"
+    assert len(j["exemplar_joins"]) == 1 and j["exemplar_joins"][0]["metric"] == "M1"
+    assert len(j["failed_exemplar_joins"]) == 1 and j["failed_exemplar_joins"][0]["metric"] == "M2"

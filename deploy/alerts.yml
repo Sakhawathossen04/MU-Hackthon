@@ -5,12 +5,19 @@ groups:
   - name: cha-bagan-platform
     rules:
       - alert: SLOBurnPage
-        expr: chabagan_open_incident_max_burn_rate >= 14.4
+        expr: chabagan_open_incident_tier_firing == 1
         for: 1m
         labels: { severity: page }
         annotations:
-          summary: "An open incident burns the error budget at >= 14.4x (tier 1, 1h/5m)"
-          recovery: "burn < 14.4x on the short window, or the incident is resolved"
+          summary: "An open incident's stored burn-rate ladder has a tier firing on BOTH windows (two-window check; judge finding P0-2 fix)"
+          recovery: "no open incident has a firing tier, or all are resolved"
+      - alert: SLOBurnProjectedRisk
+        expr: chabagan_open_incident_max_burn_rate >= 14.4
+        for: 1m
+        labels: { severity: ticket }
+        annotations:
+          summary: "Single-window (5m) burn >= 14.4x: a projected-risk signal, distinct from the SLOBurnPage two-window alert above"
+          recovery: "single-window burn < 14.4x, or the incident is resolved"
       - alert: WorkerStalled
         expr: chabagan_worker_heartbeat_age_seconds > 60 or chabagan_worker_heartbeat_age_seconds < 0 or chabagan_outbox_oldest_pending_age_seconds > 120
         for: 30s

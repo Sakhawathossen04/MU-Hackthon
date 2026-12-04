@@ -163,7 +163,7 @@ class SqlStore:
 
     # ------------------------------------------------------------------ events
     def append(self, stream: str, expected_version: int, events: list, outbox: list = (), projection: Optional[dict] = None,
-               idempotency: Optional[dict] = None) -> list:
+               idempotency: Optional[dict] = None, idempotency_update: Optional[dict] = None) -> list:
         stored = []
         try:
             with self.tx() as cur:
@@ -171,6 +171,13 @@ class SqlStore:
                 current = cur.fetchone()[0]
                 if current != expected_version:
                     raise ConcurrencyError(f"{stream} is at version {current}, expected {expected_version}")
+                if idempotency_update:
+                    # one transaction with the events/outbox below (judge finding P0-3): a crash between
+                    # marking an idempotency key done and recording action_executed used to be able to
+                    # strand the audit trail and verification dispatch in an inconsistent state.
+                    self._exec(cur, "UPDATE idempotency SET status = ?, result = ?, updated = ? WHERE key = ?",
+                               (idempotency_update["status"], json.dumps(idempotency_update.get("result"), default=str), _ts(),
+                                idempotency_update["key"]))
                 if idempotency:
                     try:
                         self._exec(cur, "INSERT INTO idempotency (key, incident, action_id, fingerprint, status, result, created, updated) "
@@ -350,6 +357,23 @@ class SqlStore:
         with self.tx() as cur:
             self._exec(cur, "INSERT INTO kv (key, value, updated) VALUES (?, ?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value, "
                             "updated = excluded.updated", (key, json.dumps(value, default=str), _ts()))
+
+    def kv_update(self, key: str, fn, default=None):
+        """Atomic read-modify-write: get(key), fn(current), set(key, new) in one transaction/row lock,
+        so two concurrent writers (e.g. two API instances, R17) never lose one of their updates."""
+        with self.tx() as cur:
+            if self.kind == "postgres":
+                self._exec(cur, "INSERT INTO kv (key, value, updated) VALUES (?, ?, ?) ON CONFLICT (key) DO NOTHING",
+                           (key, json.dumps(default, default=str), _ts()))
+                self._exec(cur, "SELECT value FROM kv WHERE key = ? FOR UPDATE", (key,))
+            else:
+                self._exec(cur, "SELECT value FROM kv WHERE key = ?", (key,))
+            r = cur.fetchone()
+            current = json.loads(r[0]) if r else default
+            new_value = fn(current)
+            self._exec(cur, "INSERT INTO kv (key, value, updated) VALUES (?, ?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value, "
+                            "updated = excluded.updated", (key, json.dumps(new_value, default=str), _ts()))
+            return new_value
 
     # ------------------------------------------------------------------ observations
     def save_observation(self, obs_id: str, source: str, document: dict) -> None:

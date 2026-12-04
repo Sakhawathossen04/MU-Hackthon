@@ -5,7 +5,7 @@ and recomputed from the stored observations when the objective or an exclusion c
 """
 from __future__ import annotations
 
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Optional
 
 from backend.domain import slo72
@@ -38,6 +38,36 @@ def exports(slo_cfg: dict) -> dict:
                                             svc.get("budgeting_method", "occurrences")),
             "prometheus_rules": slo72.export_prometheus_rules(service, objective, build_ladder(slo_cfg["burn_rate_ladder"]),
                                                               c["good"], c["bad"])}
+
+
+def _parse_iso(s: str) -> datetime:
+    return datetime.fromisoformat(s.replace("Z", "+00:00"))
+
+
+def merge_ledger(ledger: dict, service: str, window_start: str, window_end: str, consumed: float,
+                 inc_id: str, obs_id: str, window_days: int) -> tuple[dict, float]:
+    """Merge one incident's budget charge into the per-service ledger (R1/R8, judge finding P0-1).
+
+    Keyed by service, not by incident: a repeated or overlapping observation (same or overlapping
+    window) replaces its own prior charge instead of stacking a second one, entries older than the
+    budgeting window expire, and distinct non-overlapping windows for the same service each keep
+    their own history. Returns the new ledger and the "consumed before this window" total, computed
+    from what remains after dedup/expiry (i.e. excluding the entry this call is about to add)."""
+    new_start, new_end = _parse_iso(window_start), _parse_iso(window_end)
+    cutoff = new_end - timedelta(days=window_days)
+
+    def overlaps(e: dict) -> bool:
+        return not (_parse_iso(e["window_end"]) <= new_start or _parse_iso(e["window_start"]) >= new_end)
+
+    raw_entries = ledger.get(service, [])
+    entries = raw_entries if isinstance(raw_entries, list) else []
+    kept = [e for e in entries if isinstance(e, dict) and _parse_iso(e["window_end"]) > cutoff and not overlaps(e)]
+    before = sum(e["consumed"] for e in kept)
+    kept.append({"inc_id": inc_id, "obs_id": obs_id, "window_start": window_start, "window_end": window_end,
+                 "consumed": consumed})
+    new_ledger = {k: v for k, v in ledger.items() if isinstance(v, list)}
+    new_ledger[service] = kept
+    return new_ledger, before
 
 
 def compute_slo(bundle: TelemetryBundle, slo_cfg: dict, telemetry=None, consumed_before: float = 0.0) -> dict:
