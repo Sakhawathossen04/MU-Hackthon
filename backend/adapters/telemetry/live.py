@@ -154,11 +154,13 @@ class _Breaker:
 class FailoverTelemetry:
     """Implements the four telemetry ports over an ordered list of paths."""
 
-    def __init__(self, paths: list, threshold: int = 3, reset_s: float = 30):
+    def __init__(self, paths: list, threshold: int = 3, reset_s: float = 30, bulkhead=None, retry_budget=None):
         if not paths:
             raise ValueError("at least one telemetry path is required")
         self.paths = paths
         self.breakers = [_Breaker(threshold, reset_s) for _ in paths]
+        self.bulkhead = bulkhead
+        self.retry_budget = retry_budget
         self.name = "failover(" + ",".join(getattr(p, "name", "?") for p in paths) + ")"
         self.served_by: list = []
 
@@ -167,8 +169,12 @@ class FailoverTelemetry:
         for p, b in zip(self.paths, self.breakers):
             if not hasattr(p, method) or not b.allow():
                 continue
+            if errors and self.retry_budget is not None and not self.retry_budget.try_consume():
+                errors.append("telemetry retry budget exhausted")
+                break
             try:
-                out = getattr(p, method)(*args, **kw)
+                fn = getattr(p, method)
+                out = self.bulkhead.run(fn, *args, **kw) if self.bulkhead is not None else fn(*args, **kw)
                 b.ok()
                 self.served_by.append(getattr(p, "name", "?"))
                 return out

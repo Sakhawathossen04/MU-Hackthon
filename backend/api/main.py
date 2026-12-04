@@ -87,7 +87,7 @@ async def observe(request: Request, call_next):
         if req_path.startswith("/assets/"):
             response.headers.setdefault("Cache-Control", "public, max-age=31536000, immutable")
         else:
-            response.headers.setdefault("Cache-Control", "no-cache")
+            response.headers["Cache-Control"] = "no-store, must-revalidate"
         return response
     t0 = time.monotonic()
     c = get_container()
@@ -168,7 +168,9 @@ def readyz():
                              "telemetry": {"paths": ["primary", "secondary"], "down": sorted(c.telemetry_down()) if store.get("ok") else [],
                                            "ok": len(c.telemetry_down() if store.get("ok") else set()) < 2,
                                            "mode": "read_only" if store.get("ok") and len(c.telemetry_down()) >= 2 else "normal"},
-                             "reasoning": {"gemini_key_present": bool(os.environ.get("GEMINI_API_KEY")), "breaker": breaker}},
+                             "reasoning": {"gemini_key_present": bool(os.environ.get("GEMINI_API_KEY")), "breaker": breaker},
+                             "resilience": {"bulkheads": c.bulkheads.snapshot(), "retry_budgets": c.retry_budgets.snapshot(),
+                                            "event_bus": c.event_bus.stats()}},
             "mode": "normal" if store.get("ok") else "read_only"}
     return JSONResponse(status_code=200 if store.get("ok") else 503, content=body)
 
@@ -473,6 +475,11 @@ def spans(trace_id: Optional[str] = None, limit: int = Query(200, ge=1, le=2000)
     return {"spans": get_container().tracer.recent(limit, trace_id), "instance": get_container().instance}
 
 
+@app.get("/observability/logs")
+def obs_logs(trace_id: Optional[str] = None, limit: int = Query(200, ge=1, le=2000)):
+    return {"logs": get_container().tracer.recent_logs(limit, trace_id), "instance": get_container().instance}
+
+
 def platform_state() -> dict:
     c = get_container()
     st = c.store.outbox_stats()
@@ -558,27 +565,44 @@ def classify_log(body: dict = Body(...), x_actor: str = Header(None), x_role: st
 
 
 def own_slo() -> dict:
-    """R13: the platform's own availability SLO over the requests this instance served (non-5xx /
-    all; health, metrics and static assets excluded). Per instance and since process start."""
+    """R13: the platform's own availability & latency SLO over the requests this instance served
+    (non-5xx / all; health, metrics and static assets excluded). Per instance and since process start."""
     c = get_container()
     objective = float(((c.service.cfg().get("slo") or {}).get("platform") or {}).get("objective", 0.99))
     total = bad = 0.0
+    excl = ("/healthz", "/readyz", "/metrics", "/assets", "/favicon")
     for (name, labels), v in list(c.metrics.counters.items()):
         if name != "chabagan_http_requests_total":
             continue
         lab = dict(labels)
-        if lab.get("route", "").startswith(("/healthz", "/readyz", "/metrics", "/assets", "/favicon")):
+        if lab.get("route", "").startswith(excl):
             continue
         total += v
         bad += v if str(lab.get("status", "")).startswith("5") else 0
     avail = (1 - bad / total) if total else None
-    return {"objective": objective, "requests": total, "errors": bad, "availability": avail,
-            "burn": (bad / total) / (1 - objective) if total else None, "scope": f"instance {c.instance}, since start"}
+    p50 = c.metrics.quantile("chabagan_http_request_seconds", 0.50, exclude_route_prefixes=excl)
+    p95 = c.metrics.quantile("chabagan_http_request_seconds", 0.95, exclude_route_prefixes=excl)
+    p99 = c.metrics.quantile("chabagan_http_request_seconds", 0.99, exclude_route_prefixes=excl)
+    return {
+        "objective": objective,
+        "requests": total,
+        "errors": bad,
+        "availability": avail,
+        "burn": (bad / total) / (1 - objective) if total else None,
+        "latency_ms": {
+            "p50": round(p50 * 1000, 2) if p50 is not None else None,
+            "p95": round(p95 * 1000, 2) if p95 is not None else None,
+            "p99": round(p99 * 1000, 2) if p99 is not None else None,
+        },
+        "scope": f"instance {c.instance}, since start",
+    }
 
 
 @app.get("/metrics", response_class=PlainTextResponse)
 def metrics():
     c = get_container()
+    bh = c.bulkheads.snapshot()
+    rb = c.retry_budgets.snapshot()
     try:
         p = platform_state()
         g = {"chabagan_outbox_depth": [({}, p["outbox"]["depth"])],
@@ -592,6 +616,9 @@ def metrics():
              "chabagan_kill_switch": [({}, 1 if p["autonomy"].get("kill_switch") else 0)],
              "chabagan_platform_slo_objective": [({}, own_slo()["objective"])],
              "chabagan_platform_availability_ratio": [({"instance": c.instance}, own_slo()["availability"] if own_slo()["availability"] is not None else 1)],
+             "chabagan_bulkhead_active": [({"pool": name}, st["active"]) for name, st in bh.items()],
+             "chabagan_bulkhead_rejected_total": [({"pool": name}, st["rejected"]) for name, st in bh.items()],
+             "chabagan_retry_budget_used": [({"adapter": name}, st["used_in_window"]) for name, st in rb.items()],
              "chabagan_state_store_up": [({"kind": c.store.kind}, 1)]}
     except StoreUnavailable:
         g = {"chabagan_state_store_up": [({"kind": c.store.kind}, 0)]}
@@ -601,8 +628,9 @@ def metrics():
 @app.get("/dashboard")
 def dashboard(x_actor: str = Header(None), x_role: str = Header(None)):
     _read(x_actor, x_role)
+    c = get_container()
     p = platform_state()
-    rows = get_container().store.list_incidents()
+    rows = c.store.list_incidents()
     per_service = {}
     for r in rows:
         ind = ((r.get("indicator") or {}).get("indicator")) or {}
@@ -614,11 +642,16 @@ def dashboard(x_actor: str = Header(None), x_role: str = Header(None)):
                              "ladder": [{"tier": t["tier"], "windows": t["windows"], "fires": t["fires"]}
                                         for t in (r.get("indicator") or {}).get("ladder", [])],
                              "excluded": {e["id"]: e.get("removed") for e in ind.get("exclusions", [])}}
-    http = {k[1]: v for k, v in get_container().metrics.counters.items() if k[0] == "chabagan_http_requests_total"}
+    http = {k[1]: v for k, v in c.metrics.counters.items() if k[0] == "chabagan_http_requests_total"}
     total = sum(http.values())
-    return {"platform": p, "services": list(per_service.values()),
-            "api": {"instance": get_container().instance, "requests_served": total, "own_slo": own_slo()},
-            "alerts": alerts()["alerts"]}
+    return {
+        "platform": p,
+        "services": list(per_service.values()),
+        "api": {"instance": c.instance, "requests_served": total, "own_slo": own_slo()},
+        "alerts": alerts()["alerts"],
+        "resilience": {"bulkheads": c.bulkheads.snapshot(), "retry_budgets": c.retry_budgets.snapshot(), "event_bus": c.event_bus.stats()},
+        "observability": {"spans": len(c.tracer.spans), "logs": len(c.tracer.logs), "otlp_configured": bool(c.tracer.endpoint)},
+    }
 
 
 @app.put("/admin/telemetry")
@@ -645,7 +678,17 @@ def reset(x_actor: str = Header(None), x_role: str = Header(None)):
 
 
 # ============================================================== UI
-DIST = Path(os.environ.get("CHABAGAN_UI_DIR", ROOT / "frontend" / "dist"))
+def _resolve_ui_dist() -> Path:
+    env_dir = os.environ.get("CHABAGAN_UI_DIR")
+    if env_dir:
+        return Path(env_dir)
+    for cand in (ROOT / "frontend" / "dist", Path(__file__).resolve().parents[2] / "frontend" / "dist", Path.cwd() / "frontend" / "dist"):
+        if (cand / "index.html").exists():
+            return cand
+    return ROOT / "frontend" / "dist"
+
+
+DIST = _resolve_ui_dist()
 if (DIST / "assets").exists():
     app.mount("/assets", StaticFiles(directory=DIST / "assets"), name="assets")
 

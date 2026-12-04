@@ -15,6 +15,7 @@ from backend.adapters.telemetry.chaos import SwitchablePath
 from backend.adapters.telemetry.live import FailoverTelemetry, LiveStackTelemetry
 from backend.app.config import FIXTURES_DIR, ROOT, load_config
 from backend.app.observability import Metrics, Tracer
+from backend.app.resilience import BulkheadRegistry, DomainEventBus, RetryBudgetRegistry
 from backend.app.service import IncidentService
 
 
@@ -41,10 +42,45 @@ class Container:
         self.metrics = Metrics()
         self.tracer = Tracer(f"cha-bagan-{self.instance}", self.metrics)
         self.notifier = StoreNotifier(self.store)
+        self.bulkheads = BulkheadRegistry()
+        self.retry_budgets = RetryBudgetRegistry()
+        self.event_bus = DomainEventBus()
+        self._wire_event_subscribers()
         self.git = LocalGitPR(self.var / "gitops-repo")
         self.remediation = SimulatedCluster(self.store, git=self.git, notify=self.notifier)
-        self.service = IncidentService(self.store, self.cfg, Path(fixtures_dir or FIXTURES_DIR), self.remediation, self.notifier,
-                                       self.metrics, self.tracer, telemetry_factory=self.telemetry, instance=self.instance)
+        self.service = IncidentService(
+            self.store,
+            self.cfg,
+            Path(fixtures_dir or FIXTURES_DIR),
+            self.remediation,
+            self.notifier,
+            self.metrics,
+            self.tracer,
+            telemetry_factory=self.telemetry,
+            instance=self.instance,
+            bulkheads=self.bulkheads,
+            retry_budgets=self.retry_budgets,
+            event_bus=self.event_bus,
+        )
+
+    def _wire_event_subscribers(self) -> None:
+        def _otel_log_subscriber(entity_id: str, ev: dict) -> None:
+            etype = ev.get("type", "event")
+            sev = "WARN" if etype in ("guardrail_rejected", "injection_flagged", "action_refused", "controller_reverted_platform_action", "recovery_failed", "closure_refused") else (
+                "ERROR" if etype in ("incident_escalated", "action_failed", "telemetry_unavailable") else "INFO"
+            )
+            self.tracer.log(
+                sev,
+                f"[{entity_id}] {etype}: {ev.get('note') or ''}".strip(),
+                attrs={"incident": entity_id, "event_type": etype, "actor": ev.get("actor", ""), "role": ev.get("role", "")},
+            )
+
+        def _audit_metric_subscriber(_entity_id: str, ev: dict) -> None:
+            self.metrics.inc("chabagan_domain_events_dispatched_total", {"type": ev.get("type", "unknown")},
+                             help="Domain events fanned out via Observer DomainEventBus")
+
+        self.event_bus.subscribe("*", _otel_log_subscriber, name="otel-log-subscriber")
+        self.event_bus.subscribe("*", _audit_metric_subscriber, name="domain-metrics-subscriber")
 
     def telemetry_down(self) -> set:
         env = {x.strip() for x in os.environ.get("CHABAGAN_TELEMETRY_DOWN", "").split(",") if x.strip()}
@@ -58,7 +94,11 @@ class Container:
         deployment they would be two Prometheus/Loki/Tempo stacks (backend/adapters/telemetry/live.py)."""
         down = self.telemetry_down()
         paths = [SwitchablePath(self._path(bundle, name), name, lambda n, d=down: n in d) for name in ("primary", "secondary")]
-        return FailoverTelemetry(paths)
+        return FailoverTelemetry(
+            paths,
+            bulkhead=self.bulkheads.get("telemetry"),
+            retry_budget=self.retry_budgets.get("telemetry"),
+        )
 
     @staticmethod
     def _path(bundle, name: str):

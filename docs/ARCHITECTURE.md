@@ -195,9 +195,9 @@ stateDiagram-v2
 | Transactional Outbox | Action dispatch, notifications | `adapters/store/sql.py::append(..., outbox=...)` in one transaction; `claim` with a lease | Verified on SQLite and PostgreSQL |
 | Event Sourcing + CQRS | History, audit, trajectories | Events in `events`; projection rebuilt per append; `/history`, `/dashboard` are projections | Verified (restart test) |
 | Anti-Corruption Layer | Telemetry, model output | `adapters/fixture/loader.py`, `domain/evidence.normalise_attributes`, `domain/guardrails.validate_*` | Verified |
-| Circuit Breaker, Retry Budget | Outbound adapters | `app/service.py::_BreakerRegistry` (LLM); `adapters/telemetry/live.py::_Breaker` per path; worker retry limit and escalation | Verified (LLM 500 → breaker → review; telemetry failover) |
-| Bulkhead | Outbound adapters | Per-adapter timeouts and separate breakers only. No separate thread pools per adapter | **Partial** |
-| Observer / Domain Events | Stage completion, state changes, human decisions | Committed events feed the projection, outbox notifications and the SSE stream (`/incidents/{id}/stream`). No stage calls the UI | Implemented. No dedicated subscriber registry |
+| Circuit Breaker, Retry Budget | Outbound adapters | `app/service.py::_BreakerRegistry` (LLM); `adapters/telemetry/live.py::_Breaker` per path; `app/resilience.py::RetryBudgetRegistry` sliding-window retry caps (`telemetry`, `reasoning`, `remediation`); worker retry limit and escalation | Verified (`test_retry_budget_window_and_exhaustion`, LLM 500 → breaker → review, telemetry failover) |
+| Bulkhead | Outbound adapters | `app/resilience.py::BulkheadRegistry` dedicated `ThreadPoolExecutor` + bounded `Semaphore` per adapter pool (`telemetry`, `reasoning`, `remediation`), wired into `Container`, `IncidentService`, and `FailoverTelemetry`; exported via `/readyz`, `/dashboard`, `/metrics` | **Verified** (`test_bulkhead_concurrency_bound_and_rejection`, `test_dashboard_readyz_metrics_and_root_cache_headers`) |
+| Observer / Domain Events | Stage completion, state changes, human decisions | `app/resilience.py::DomainEventBus` subscriber registry (`otel-log-subscriber`, `domain-metrics-subscriber`) invoked on every committed transaction in `service.py::_commit`, plus projection rebuild, outbox notifications, and SSE stream | Verified (`test_domain_event_bus_publishes_on_commit`) |
 
 ## Reliability (14A / 14C / R17)
 
@@ -235,6 +235,7 @@ Untrusted text (logs, commit messages, span attributes) is scanned for instructi
 
 ## Observability of the platform itself (R13)
 
-- **`/metrics`.** Prometheus text: SLO gauges, budget, outbox depth and age, worker heartbeat age, HTTP request counts and durations by route, kill switch, controller reverts.
-- **Spans.** One span per stage, tool call and model call. They are held in a ring buffer (`/observability/spans`) and exported as OTLP/HTTP JSON when `OTEL_EXPORTER_OTLP_ENDPOINT` is set. The export is implemented but not verified against a running Collector.
+- **`/metrics`.** Prometheus text: SLO gauges, budget, outbox depth and age, worker heartbeat age, HTTP request counts and durations by route, bulkhead pool active/rejected counts (`chabagan_bulkhead_*`), retry budget window consumption (`chabagan_retry_budget_used`), kill switch, controller reverts.
+- **Spans & Logs.** One span per stage, tool call and model call (`/observability/spans`) plus structured domain/stage logs (`Tracer.log()`, `/observability/logs`). Both export over OTLP/HTTP JSON (`/v1/traces` and `/v1/logs`) when `OTEL_EXPORTER_OTLP_ENDPOINT` is set (verified against an in-process test HTTP server; no external Collector run in sandbox).
+- **Own SLO.** `own_slo()` reports per-instance non-5xx availability alongside request latency percentiles (`p50`, `p95`, `p99`) on `/dashboard`.
 - **Alerts.** `/alerts` evaluates SLOBurnPage, WorkerStalled, ControllerRevertedPlatformAction and DeadMansSwitch, and keeps a firing/clearing log. The same rules exist as Prometheus rules in `deploy/alerts.yml` (not verified).

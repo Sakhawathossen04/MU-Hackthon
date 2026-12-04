@@ -22,10 +22,43 @@ export default function Platform({ toast }) {
   const [own, setOwn] = useState(null);
   const [svcRows, setSvcRows] = useState([]);
   const [apiInfo, setApiInfo] = useState(null);
+  const [resilience, setResilience] = useState(null);
+  const [obsStats, setObsStats] = useState(null);
+  const [yamlFormat, setYamlFormat] = useState("");
+  const [yamlText, setYamlText] = useState("");
+  const [yamlBusy, setYamlBusy] = useState(false);
+  const [obsLogs, setObsLogs] = useState(null);
+  const [obsBusy, setObsBusy] = useState(false);
   const [lang] = useLang();
   const [logLine, setLogLine] = useState(LOG_PRESETS[0].log);
   const [logRes, setLogRes] = useState(null);
   const [logBusy, setLogBusy] = useState(false);
+
+  const previewYaml = async (format) => {
+    if (yamlFormat === format && yamlText) {
+      setYamlFormat("");
+      setYamlText("");
+      return;
+    }
+    setYamlBusy(true);
+    try {
+      const txt = await api(`/slo/export?format=${format}`, { text: true });
+      setYamlFormat(format);
+      setYamlText(txt);
+    } catch (e) {
+      toast({ tone: "red", title: e.code || "Error", body: e.message });
+    } finally { setYamlBusy(false); }
+  };
+
+  const loadObsLogs = async () => {
+    setObsBusy(true);
+    try {
+      const res = await api("/observability/logs?limit=25");
+      setObsLogs(res.logs || []);
+    } catch (e) {
+      toast({ tone: "red", title: e.code || "Error", body: e.message });
+    } finally { setObsBusy(false); }
+  };
 
   const classify = async (text = logLine) => {
     setLogBusy(true);
@@ -45,6 +78,7 @@ export default function Platform({ toast }) {
         if (!alive) return;
         setD(a); setSlo(s); setPrs(p.pull_requests || []); setPrMeta({ git: p.git || "real", label: p.label || "" }); setCal(c); setOwn(dash.api?.own_slo || null);
         setSvcRows(dash.services || []); setApiInfo(dash.api || null);
+        setResilience(dash.resilience || null); setObsStats(dash.observability || null);
       } catch (e) { toast({ tone: "red", title: e.code, body: e.message }); }
       try {
         const r = await fetch("/readyz");
@@ -102,11 +136,21 @@ export default function Platform({ toast }) {
             <li><span>Reasoning model</span><Pill tone={deps.reasoning?.gemini_key_present ? "green" : "gray"}>
               {deps.reasoning?.gemini_key_present ? `Gemini key set · breaker ${deps.reasoning?.breaker}` : "no key: rules adapter"}</Pill></li>
             {own && (
-              <li title={`Non-5xx share of API requests · ${own.scope}`}>
-                <span>API availability (own SLO {fmtPct(own.objective, 0)})</span>
-                <Pill tone={own.availability == null ? "gray" : own.availability >= own.objective ? "green" : "red"}>
-                  {own.availability == null ? "no traffic yet" : `${fmtPct(own.availability, 2)} of ${Math.round(own.requests)}`}</Pill>
-              </li>
+              <>
+                <li title={`Non-5xx share of API requests · ${own.scope}`}>
+                  <span>API availability (own SLO {fmtPct(own.objective, 0)})</span>
+                  <Pill tone={own.availability == null ? "gray" : own.availability >= own.objective ? "green" : "red"}>
+                    {own.availability == null ? "no traffic yet" : `${fmtPct(own.availability, 2)} of ${Math.round(own.requests)}`}</Pill>
+                </li>
+                <li title="Observed API request latency percentiles (ms)">
+                  <span>API latency (p50 / p95 / p99)</span>
+                  <Pill tone={own.latency_ms?.p95 == null ? "gray" : own.latency_ms.p95 <= 500 ? "green" : "orange"}>
+                    {own.latency_ms?.p95 == null
+                      ? "no samples"
+                      : `${Math.round(own.latency_ms.p50 ?? 0)} / ${Math.round(own.latency_ms.p95 ?? 0)} / ${Math.round(own.latency_ms.p99 ?? 0)} ms`}
+                  </Pill>
+                </li>
+              </>
             )}
           </ul>
         </Card>
@@ -146,7 +190,22 @@ export default function Platform({ toast }) {
           <div className="action-bar">
             <a className="btn sm" href="/slo/export?format=openslo" target="_blank" rel="noreferrer">Export OpenSLO YAML</a>
             <a className="btn sm" href="/slo/export?format=prometheus" target="_blank" rel="noreferrer">Export Prometheus rules</a>
+            <button type="button" className="btn sm" disabled={yamlBusy} onClick={() => previewYaml("openslo")}>
+              {yamlFormat === "openslo" ? "Hide OpenSLO" : "Preview OpenSLO"}
+            </button>
+            <button type="button" className="btn sm" disabled={yamlBusy} onClick={() => previewYaml("prometheus")}>
+              {yamlFormat === "prometheus" ? "Hide Prometheus" : "Preview Prometheus"}
+            </button>
           </div>
+          {yamlText && (
+            <div style={{ marginTop: 10 }}>
+              <div className="row between" style={{ marginBottom: 4 }}>
+                <span className="small muted mono">{yamlFormat === "openslo" ? "OpenSLO YAML" : "Prometheus Alerting & Recording Rules"}</span>
+                <button type="button" className="btn sm" onClick={() => { setYamlFormat(""); setYamlText(""); }}>Close</button>
+              </div>
+              <pre className="raw small" style={{ maxHeight: 240, overflow: "auto" }}>{yamlText}</pre>
+            </div>
+          )}
         </Card>
         <Card title="Calibration" subtitle={cal?.method} action={<Label kind="Real" />}>
           {cal && (
@@ -189,6 +248,85 @@ export default function Platform({ toast }) {
           </div>
         )}
       </Card>
+
+      {resilience && (
+        <div style={{ marginTop: 16 }}>
+          <Card
+            title="Resilience & self-observability (Section 19 / R13)"
+            subtitle={`EventBus: ${resilience.event_bus?.events_published ?? 0} published across ${resilience.event_bus?.subscriber_count ?? 0} subscribers · Spans: ${fmtNum(obsStats?.spans ?? 0)} · Logs: ${fmtNum(obsStats?.logs ?? 0)}`}
+            action={<Pill tone={obsStats?.otlp_configured ? "green" : "gray"}>{obsStats?.otlp_configured ? "OTLP live" : "OTLP local ring"}</Pill>}
+          >
+            <div className="grid-2">
+              <div>
+                <h4>Bulkhead isolation</h4>
+                <div className="table-scroll">
+                  <table className="data">
+                    <thead><tr><th>Pool</th><th className="num">Active / Workers (+Q)</th><th className="num">Executed</th><th className="num">Rejected</th></tr></thead>
+                    <tbody>
+                      {Object.entries(resilience.bulkheads || {}).map(([name, b]) => (
+                        <tr key={name}>
+                          <td className="mono">{name}</td>
+                          <td className="num mono">{b.active} / {b.max_workers} (+{b.max_pending})</td>
+                          <td className="num mono">{fmtNum(b.executed)}</td>
+                          <td className="num mono">{fmtNum(b.rejected)}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+              <div>
+                <h4>Retry budgets</h4>
+                <div className="table-scroll">
+                  <table className="data">
+                    <thead><tr><th>Pool</th><th className="num">Used / Cap</th><th className="num">Window</th><th className="num">Denied</th></tr></thead>
+                    <tbody>
+                      {Object.entries(resilience.retry_budgets || {}).map(([name, rb]) => (
+                        <tr key={name}>
+                          <td className="mono">{name}</td>
+                          <td className="num mono">{rb.used_in_window} / {rb.max_retries}</td>
+                          <td className="num mono">{rb.window_seconds}s</td>
+                          <td className="num mono">{fmtNum(rb.total_denied)}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+            <div className="action-bar" style={{ marginTop: 12 }}>
+              <button type="button" className="btn sm" disabled={obsBusy} onClick={loadObsLogs}>
+                {obsBusy ? "Loading logs…" : obsLogs ? "Refresh structured OTel logs" : "Inspect structured OTel logs"}
+              </button>
+              {obsLogs && (
+                <button type="button" className="btn sm" onClick={() => setObsLogs(null)}>Hide logs</button>
+              )}
+            </div>
+            {obsLogs && (
+              <div style={{ marginTop: 10 }}>
+                {!obsLogs.length && <p className="small muted">No structured OTel log records captured yet.</p>}
+                {obsLogs.length > 0 && (
+                  <div className="table-scroll">
+                    <table className="data">
+                      <thead><tr><th>Time</th><th>Severity</th><th>Event</th><th>Trace</th></tr></thead>
+                      <tbody>
+                        {obsLogs.slice().reverse().slice(0, 15).map((entry, idx) => (
+                          <tr key={`${entry.ts}-${idx}`}>
+                            <td className="mono small">{fmtTime(entry.ts)}</td>
+                            <td><Pill tone={entry.severity === "ERROR" ? "red" : entry.severity === "WARN" ? "orange" : "blue"}>{entry.severity}</Pill></td>
+                            <td className="small">{entry.body}</td>
+                            <td className="mono small">{entry.traceId ? entry.traceId.slice(0, 12) : "—"}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+            )}
+          </Card>
+        </div>
+      )}
 
       <div style={{ marginTop: 16 }}>
         <Card title={tr(lang, "classifierTitle")} subtitle={tr(lang, "classifierSub")} action={<Label kind="AI + Guardrail" />}>

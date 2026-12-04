@@ -223,6 +223,38 @@ function Overview({ incident, services, refresh, toast }) {
           {(ind.merchants || []).filter((m) => m.breach).map((m) => (
             <p key={m.merchant} className="small tone-text-red">Per-merchant SLI breach: {m.statement}</p>
           ))}
+          {(i.exclusions || []).some((ex) => ex.enabled && ex.removed > 0) && (
+            <details className="disclosure">
+              <summary>
+                Excluded non-user traffic (canary / health / mesh shed):{" "}
+                {fmtNum((i.total_raw || 0) - (i.total || 0))} of {fmtNum(i.total_raw || i.total)} raw requests
+              </summary>
+              <div className="table-scroll">
+                <table className="data">
+                  <thead>
+                    <tr>
+                      <th>Rule</th>
+                      <th>Removed reqs</th>
+                      <th>Share of raw</th>
+                      <th>Removed errors</th>
+                      <th>Without rule</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {(i.exclusions || []).filter((ex) => ex.enabled).map((ex) => (
+                      <tr key={ex.id}>
+                        <td>{ex.explain || ex.id}</td>
+                        <td>{fmtNum(ex.removed)}</td>
+                        <td>{i.total_raw ? fmtPct(ex.removed / i.total_raw, 1) : "—"}</td>
+                        <td>{fmtNum(ex.removed_errors)}</td>
+                        <td>{ex.error_rate_without_rule != null ? `${fmtPct(ex.error_rate_without_rule)} (${fmtBurn(ex.burn_without_rule)})` : "—"}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </details>
+          )}
           {(ind.no_data_alerts || []).length > 0 && (
             <p className="small muted">Scrape gap no-data alert: {ind.no_data_alerts.length} gap(s) detected (not counted as zero).</p>
           )}
@@ -261,6 +293,85 @@ function Overview({ incident, services, refresh, toast }) {
             {(ind.low_traffic || []).filter((r) => r.guarded).map((r) => (
               <p key={r.route} className="small muted">Low-traffic guard: {r.statement}</p>
             ))}
+            {(ind.resets || []).length > 0 && (
+              <details className="disclosure">
+                <summary>Counter reset details ({ind.resets.length})</summary>
+                <div className="table-scroll">
+                  <table className="data">
+                    <thead>
+                      <tr>
+                        <th>Series</th>
+                        <th>At</th>
+                        <th>Before → After</th>
+                        <th>In SLI</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {ind.resets.map((rs, idx) => (
+                        <tr key={`${rs.series}-${rs.index}-${idx}`}>
+                          <td>{rs.series} {rs.labels ? `(${Object.entries(rs.labels).map(([k, v]) => `${k}=${v}`).join(", ")})` : ""}</td>
+                          <td>{rs.at || `#${rs.index}`}</td>
+                          <td>{fmtNum(rs.before)} → {fmtNum(rs.after)}</td>
+                          <td>{rs.in_sli === false ? "no" : "yes"}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </details>
+            )}
+            {((ind.no_data_alerts || []).length > 0 || (ind.gaps || []).length > 0) && (
+              <details className="disclosure">
+                <summary>Scrape gap &amp; no-data details ({(ind.no_data_alerts || ind.gaps || []).length})</summary>
+                <div className="table-scroll">
+                  <table className="data">
+                    <thead>
+                      <tr>
+                        <th>Series</th>
+                        <th>From → To</th>
+                        <th>Duration (min)</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {(ind.no_data_alerts?.length ? ind.no_data_alerts : ind.gaps).map((g, idx) => (
+                        <tr key={`${g.series || g.name}-${g.from_index}-${idx}`}>
+                          <td>{g.series || g.name}</td>
+                          <td>{g.from || `#${g.from_index}`} → {g.to || `#${g.to_index}`}</td>
+                          <td>{fmtNum(g.minutes)}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </details>
+            )}
+            {(ind.low_traffic || []).length > 0 && (
+              <details className="disclosure">
+                <summary>Low-traffic &amp; per-route window breakdown ({ind.low_traffic.length})</summary>
+                <div className="table-scroll">
+                  <table className="data">
+                    <thead>
+                      <tr>
+                        <th>Route</th>
+                        <th>Window</th>
+                        <th>Requests / Errors</th>
+                        <th>Status</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {ind.low_traffic.map((r) => (
+                        <tr key={r.route}>
+                          <td>{r.route}</td>
+                          <td>{fmtNum(r.window_minutes)}m</td>
+                          <td>{fmtNum(r.requests)} / {fmtNum(r.errors)}</td>
+                          <td>{r.guarded ? "guarded" : "active"}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </details>
+            )}
           </Card>
         )}
       </div>

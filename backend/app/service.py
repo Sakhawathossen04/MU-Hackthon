@@ -26,6 +26,7 @@ from backend.adapters.remediation.simulated import action_key
 from backend.adapters.store.sql import ConcurrencyError, DuplicateKey
 from backend.app.config import merged
 from backend.app.investigation import Investigation, QueryBudgetExceeded, analyse, follow_up_traces, playbook, run_playbook
+from backend.app.resilience import BulkheadRegistry, BulkheadRejected, DomainEventBus, RetryBudgetRegistry
 from backend.app.slo_service import compute_slo, merge_ledger
 from backend.domain import learning
 from backend.domain.agent import run_agent
@@ -72,11 +73,16 @@ class ReadOnlyMode(DomainError):
 
 class IncidentService:
     def __init__(self, store, cfg: dict, fixtures_dir: Path, remediation, notifier, metrics, tracer,
-                 telemetry_factory: Optional[Callable] = None, instance: str = "api-1"):
+                 telemetry_factory: Optional[Callable] = None, instance: str = "api-1",
+                 bulkheads: Optional[BulkheadRegistry] = None, retry_budgets: Optional[RetryBudgetRegistry] = None,
+                 event_bus: Optional[DomainEventBus] = None):
         self.store, self.base_cfg, self.fixtures_dir = store, cfg, Path(fixtures_dir)
         self.remediation, self.notifier, self.metrics, self.tracer = remediation, notifier, metrics, tracer
         self.telemetry_factory = telemetry_factory or (lambda bundle: FixtureTelemetry(bundle))
         self.instance = instance
+        self.bulkheads = bulkheads or BulkheadRegistry()
+        self.retry_budgets = retry_budgets or RetryBudgetRegistry()
+        self.event_bus = event_bus or DomainEventBus()
         self._analysis_cache: dict = {}
         self._threads: dict = {}
 
@@ -127,6 +133,7 @@ class IncidentService:
         for e in stored:
             inc.apply(e)
             self.metrics.inc("chabagan_events_total", {"type": e["type"]}, help="History events written")
+        self.event_bus.publish(inc.id, stored)
         return inc
 
     def _projection(self, inc: Incident) -> dict:
@@ -235,12 +242,13 @@ class IncidentService:
     def _reasoning(self, adapter: str, cfg: dict):
         rcfg = cfg["agent"]["reasoning"]
         if adapter == "fault":
-            return FaultReasoning(Path(self.fixtures_dir).parent / rcfg.get("fault_file", "fixtures/agentic/llm-faults.json"))
-        if adapter in ("gemini", "auto"):
+            raw = FaultReasoning(Path(self.fixtures_dir).parent / rcfg.get("fault_file", "fixtures/agentic/llm-faults.json"))
+        elif adapter in ("gemini", "auto"):
             g = GeminiReasoning(rcfg, breaker=_BREAKER.get(rcfg))
-            if g.configured or adapter == "gemini":
-                return g
-        return RulesReasoning()
+            raw = g if (g.configured or adapter == "gemini") else RulesReasoning()
+        else:
+            raw = RulesReasoning()
+        return _BulkheadReasoning(raw, self.bulkheads)
 
     def _pipeline(self, inc_id: str, bundle, actor: str, role: str, adapter: str, corrections: list = None) -> None:
         cfg = self.cfg()
@@ -309,12 +317,13 @@ class IncidentService:
                                 reasoning, tools, cfg["agent"], autonomy=lambda: self.effective_autonomy(self.load(inc_id)),
                                 kill_switch=lambda: bool(self.autonomy_state().get("kill_switch")),
                                 taken_over=lambda: self.load(inc_id).taken_over_by, record=record, context=context)
+            raw_reasoning = getattr(reasoning, "inner", reasoning)
             ai = {"adapter": reasoning.name, "status": run.ai_status, "agent_status": run.status, "budget": run.budget,
                   "rejections": run.rejections, "summary": run.summary,
-                  "model_configured": getattr(reasoning, "configured", reasoning.name == "rules")}
-            if run.status in ("ai_failed",) or (isinstance(reasoning, GeminiReasoning) and run.status != "finished"):
+                  "model_configured": getattr(raw_reasoning, "configured", raw_reasoning.name == "rules")}
+            if run.status in ("ai_failed",) or (isinstance(raw_reasoning, GeminiReasoning) and run.status != "finished"):
                 ai["fallback"] = "rules playbook run so the evidence and the deterministic suggestion stay available"
-            if not isinstance(reasoning, RulesReasoning):
+            if not isinstance(raw_reasoning, RulesReasoning):
                 try:     # the rules cross-check gathers anything the model did not, inside the same query budget
                     run_playbook(inv)
                 except QueryBudgetExceeded as e:
@@ -619,7 +628,7 @@ class IncidentService:
                                 guards=verdict["blocking"])
         with self.tracer.span("stage.act", {"incident": inc.id, "action": action["type"]}):
             try:
-                result = self.remediation.execute(action, key, inc.snapshot(), dry_run=False)
+                result = self.bulkheads.run("remediation", self.remediation.execute, action, key, inc.snapshot(), dry_run=False)
             except SagaFailed as e:
                 self._commit(inc, [self._ev(inc, "action_failed", worker, "worker", {"action_id": action["action_id"], "error": str(e),
                                                                                     "saga": e.steps}, note=str(e)[:200])],
@@ -1160,7 +1169,7 @@ class IncidentService:
         gem = GeminiReasoning(rcfg, breaker=_BREAKER.get(rcfg))
         if gem.configured:
             try:
-                out = gem.classify_log(wrap_untrusted("log_input", "LOG-LIVE", text), flags_map)
+                out = self.bulkheads.run("reasoning", gem.classify_log, wrap_untrusted("log_input", "LOG-LIVE", text), flags_map)
                 prob_stripped = strip_probability_claims(out)
                 allowed_flags = set(flags_map.keys()) | {"POD_CRASH", "DEPENDENCY_SATURATION", "INVALID_CONFIG", "unknown"}
                 g_flag = out.get("flag") if out.get("flag") in allowed_flags else "unknown"
@@ -1182,7 +1191,7 @@ class IncidentService:
                     rationale = out.get("rationale") or rules_rationale
                     adapter = gem.name
                     cross_check = "agreed" if g_flag == rules_flag else "gemini_refined"
-            except (AIUnavailable, ValueError, KeyError, TypeError) as e:
+            except (AIUnavailable, BulkheadRejected, TimeoutError, ValueError, KeyError, TypeError) as e:
                 fallback_reason = str(e)
                 cross_check = f"rules_fallback ({fallback_reason})"
 
@@ -1248,6 +1257,22 @@ class AgentTools:
                     return {"ok": False, "summary": "the agent may only dry-run write tools; real execution goes through approval"}
                 return {"ok": True, "dry_run": True, "summary": f"dry-run of {tool}: no change applied", "args": args}
         raise KeyError(tool)
+
+
+class _BulkheadReasoning:
+    """Wraps a ReasoningPort inside the dedicated 'reasoning' Bulkhead executor pool."""
+
+    def __init__(self, inner, bulkheads: BulkheadRegistry):
+        self.inner = inner
+        self.bulkheads = bulkheads
+        self.name = getattr(inner, "name", "reasoning")
+
+    @property
+    def configured(self) -> bool:
+        return bool(getattr(self.inner, "configured", self.name == "rules"))
+
+    def next_step(self, goal: str, transcript: list, context: dict):
+        return self.bulkheads.run("reasoning", self.inner.next_step, goal, transcript, context)
 
 
 class _BreakerRegistry:
