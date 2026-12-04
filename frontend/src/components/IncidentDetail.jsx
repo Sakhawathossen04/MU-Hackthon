@@ -62,6 +62,8 @@ function Attribution({ incident, refresh, toast }) {
   const a = incident.attribution || {};
   const c = a.cause || {};
   const [correcting, setCorrecting] = useState(false);
+  const [supplying, setSupplying] = useState(false);
+  const [inputText, setInputText] = useState("");
   const [pick, setPick] = useState("");
   const [why, setWhy] = useState("");
   const role = getIdentity().role;
@@ -134,10 +136,24 @@ function Attribution({ incident, refresh, toast }) {
         <div className="action-bar">
           {a.cause && <button className="btn primary" onClick={() => decide({ decision: "confirm" })}>Confirm cause</button>}
           {!a.cause && <button className="btn" onClick={() => decide({ decision: "confirm_abstention", note: "agree: evidence insufficient" })}>Agree: not enough evidence</button>}
+          {incident.status === "NEEDS_REVIEW" && <button className="btn primary" onClick={() => setSupplying(true)}>Supply input</button>}
           <button className="btn" onClick={() => setCorrecting(true)}>Correct cause</button>
           {a.cause && <button className="btn plain" onClick={() => decide({ decision: "decline", reason: "operator disagrees" })}>Decline</button>}
         </div>
       )}
+      <Sheet open={supplying} onClose={() => setSupplying(false)} title="Supply missing evidence"
+        footer={<>
+          <button className="btn" onClick={() => setSupplying(false)}>Cancel</button>
+          <button className="btn primary" disabled={!inputText.trim()} onClick={async () => {
+            await decide({ decision: "supply_input", input: inputText.trim() });
+            setInputText("");
+            setSupplying(false);
+          }}>Submit input</button>
+        </>}>
+        <p className="small">Answer the agent's review question or attach missing context (moves the incident from NEEDS_REVIEW back to ATTRIBUTING; input is scanned as untrusted data and recorded in history).</p>
+        {a.question && <div className="note"><strong>Agent's question:</strong> {typeof a.question === "string" ? a.question : a.question.text || JSON.stringify(a.question)}</div>}
+        <label className="field"><span>Operator evidence / context</span><textarea rows={4} value={inputText} onChange={(e) => setInputText(e.target.value)} placeholder="e.g. Manual kubectl edit on DestinationRule/ledger-service confirmed by on-call" /></label>
+      </Sheet>
       <Sheet open={correcting} onClose={() => setCorrecting(false)} title="Correct the cause"
         footer={<>
           <button className="btn" onClick={() => setCorrecting(false)}>Cancel</button>

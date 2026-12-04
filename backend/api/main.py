@@ -530,6 +530,13 @@ def ingest_alerts(body: dict = Body(...), x_actor: str = Header(None), x_role: s
     return svc().ingest_alerts(items, a, r, window_seconds=window_s)
 
 
+@app.post("/ai/classify-log")
+def classify_log(body: dict = Body(...), x_actor: str = Header(None), x_role: str = Header(None)):
+    """Section 7 #1: classify an unstructured proxy log line with input-guardrail injection scanning."""
+    a, r = caller(x_actor, x_role)
+    return svc().classify_log(body.get("log") or body.get("message") or "", a, r)
+
+
 def own_slo() -> dict:
     """R13: the platform's own availability SLO over the requests this instance served (non-5xx /
     all; health, metrics and static assets excluded). Per instance and since process start."""

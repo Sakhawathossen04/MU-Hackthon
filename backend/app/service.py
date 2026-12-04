@@ -698,8 +698,8 @@ class IncidentService:
     def attribution_decision(self, incident_id: str, body: dict, actor: str, role: str) -> dict:
         body = body or {}
         decision = body.get("decision") or ("confirm" if body.get("change_event") else None)
-        if decision not in ("confirm", "correct", "decline", "confirm_abstention"):
-            raise InvalidInput("decision must be confirm | correct | decline | confirm_abstention")
+        if decision not in ("confirm", "correct", "decline", "confirm_abstention", "supply_input"):
+            raise InvalidInput("decision must be confirm | correct | decline | confirm_abstention | supply_input")
         inc = self.load(incident_id)
         self.require(role, "attribute", actor)
         a = inc.attribution or {}
@@ -724,6 +724,24 @@ class IncidentService:
             to = Status.NEEDS_REVIEW if inc.status == Status.ATTRIBUTED else None
             self._commit(inc, [self._ev(inc, "review_requested", actor, role, {"reason": body.get("reason", "")}, to=to,
                                         note=f"{actor} declined the attribution and requested review")])
+        elif decision == "supply_input":
+            text = str(body.get("input") or body.get("note") or "").strip()
+            if not text:
+                raise InvalidInput("field 'input' is required when supplying missing evidence",
+                                   "provide the missing context requested by the agent")
+            from backend.domain.guardrails import scan_untrusted
+            flags = scan_untrusted([("operator_input", inc.id, text)])
+            to = Status.ATTRIBUTING if inc.status == Status.NEEDS_REVIEW else None
+            if to:
+                check_transition(inc.status, to)
+            evs = [self._ev(inc, "operator_input_supplied", actor, role,
+                            {"input": text[:1000], "rationale": str(body.get("rationale") or "")[:400],
+                             "injections_flagged": len(flags)}, to=to,
+                            note=f"{actor} supplied operator input: {text[:140]}")]
+            for fl in flags:
+                evs.append(self._ev(inc, "injection_flagged", "guardrails", "system", fl,
+                                    note="instruction-like text inside operator input flagged and treated as data"))
+            self._commit(inc, evs)
         else:
             change_id, field = body.get("change_event"), body.get("field")
             if not change_id or not field:
@@ -1089,6 +1107,52 @@ class IncidentService:
         unique_incidents = sorted({r["incident_id"] for r in results})
         return {"received": len(results), "incidents": unique_incidents,
                 "coalesced_count": sum(1 for r in results if r["coalesced"]), "details": results}
+
+    # ================================================================== interactive log classification (Section 7 #1)
+    def classify_log(self, log_line: str, actor: str, role: str) -> dict:
+        """Classify an arbitrary unstructured proxy log line into a mesh failure mode using
+        config/mechanisms.yaml and the code-enforced input guardrail (untouched by injected text)."""
+        self.require(role, "read", actor)
+        text = str(log_line or "").strip()
+        if not text:
+            raise InvalidInput("field 'log' must be a non-empty log line")
+        from backend.domain.evidence import interpret_log_flag
+        from backend.domain.guardrails import scan_untrusted
+        injections = scan_untrusted([("log_input", "LOG-LIVE", text)])
+        sanitised = text
+        for inj in injections:
+            frag = inj.get("excerpt") or ""
+            if frag:
+                sanitised = sanitised.replace(frag, " ")
+        mcfg = self.cfg()["mechanisms"]
+        flag = interpret_log_flag(sanitised, mcfg.get("log_patterns", []))
+        if not flag:
+            import re
+            for code in ("UO", "UH", "UT", "UC", "URX", "RL"):
+                if re.search(rf"(?:^|[\s=\"']){code}(?:[\s\"',;]|$)", sanitised):
+                    flag = code
+                    break
+        flags_map = mcfg.get("response_flags", {})
+        info = flags_map.get(flag) if flag else None
+        if info:
+            mode, meaning = info["mode"], info["meaning"]
+        elif flag == "POD_CRASH":
+            mode, meaning = "pod_crash", "a single replica is crash-looping; the other replicas serve"
+        elif flag == "DEPENDENCY_SATURATION":
+            mode, meaning = "dependency_saturation", "upstream application dependency (e.g. DB pool) exhausted; mesh config exonerated"
+        elif flag == "INVALID_CONFIG":
+            mode, meaning = "invalid_config", "invalid mesh configuration value prevented upstream serving"
+        else:
+            mode, meaning = "unknown", "no known mesh response flag or failure signature found in this log line"
+        return {
+            "flag": flag or "unknown",
+            "mode": mode,
+            "meaning": meaning,
+            "adapter": "rules_classifier",
+            "injections_flagged": injections,
+            "rationale": (f"matched {flag} ({mode}) from config/mechanisms.yaml" if flag else "insufficient signal — declined to guess")
+                         + ("; suspected prompt injection wrapped as data and ignored" if injections else ""),
+        }
 
 
 class AgentTools:

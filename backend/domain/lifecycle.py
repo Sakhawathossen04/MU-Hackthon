@@ -99,6 +99,7 @@ EVENT_TYPES = {
     "recovery_verified", "recovery_failed", "incident_resolved", "incident_escalated", "incident_resumed",
     "incident_reopened", "autonomy_changed", "agent_takeover", "injection_flagged", "guardrail_rejected",
     "closure_refused", "status_changed", "review_requested", "recurrence_linked", "learning_recorded", "alert_coalesced",
+    "operator_input_supplied",
 }
 
 
@@ -165,6 +166,8 @@ class Incident:
         elif t == "attribution_corrected":
             self.decision = {"kind": "corrected", **d}
             self.corrections.append(d)
+        elif t == "operator_input_supplied":
+            self.decision = {"kind": "input_supplied", **d}
         elif t == "severity_changed":
             self.severity, self.severity_reason = d.get("severity"), d.get("reason", "")
             self.impact_severity = d.get("impact_severity", self.impact_severity)
