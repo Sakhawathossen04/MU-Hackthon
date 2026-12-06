@@ -2,7 +2,7 @@
 
 **An agentic incident commander for the Kolapata Pay service mesh.**
 BanglaShield AI (Team 08), AI Builders Hackathon 2026 finale.
-
+....
 CHA-BAGAN OPS AI replays mesh telemetry (requests, metrics, logs, traces, change events) and runs it through an eight-stage chain:
 
 > measure → correlate → attribute → decide → act → verify → close → learn
