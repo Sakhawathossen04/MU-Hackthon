@@ -1,4 +1,4 @@
-# CHA-BAGAN OPS AI..
+# CHA-BAGAN OPS AI.....
 
 **An agentic incident commander for the Kolapata Pay service mesh.**
 BanglaShield AI (Team 08), AI Builders Hackathon 2026 finale.
